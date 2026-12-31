@@ -15,15 +15,24 @@
     "db:explain": "npm run explain -w @shortly/database",
     "typecheck": "npm run typecheck --workspaces",
     "build": "npm run build -w @shortly/database && npm run build -w @shortly/server",
-    "test": "jest"
+    "test": "jest",
+    "start": "npm run start -w @shortly/server",
+    "dev": "npm run dev -w @shortly/server",
+    "token": "npm run token -w @shortly/server --",
+    "bench": "npm run bench -w @shortly/server --"
   },
   "devDependencies": {
     "@types/jest": "30.0.0",
     "@types/node": "22.20.8",
-    "embedded-postgres": "17.12.0-beta.19",
+    "embedded-postgres": "18.7.0-beta.19",
     "jest": "30.5.2",
+    "redis-memory-server": "0.18.2",
     "ts-jest": "29.4.16",
     "tsx": "4.23.18",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@neon/config": "1.20.2",
+    "@neon/env": "2.2.3"
   }
 }

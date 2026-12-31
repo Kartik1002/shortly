@@ -21,6 +21,12 @@ export interface NewUrlMapping extends UrlKey {
   expiresAt?: Date | null;
 }
 
+/** Only the columns a redirect needs. */
+export type RedirectTarget = Pick<
+  UrlMapping,
+  "destinationUrl" | "redirectStatus" | "status" | "expiresAt" | "version"
+>;
+
 export type UrlMappingChanges = Partial<
   Pick<UrlMapping, "destinationUrl" | "status" | "redirectStatus" | "expiresAt">
 >;
@@ -39,6 +45,7 @@ export interface UrlMappingRepository {
   /** Returns null if the code is already taken on this domain. */
   insertIfAbsent(mapping: NewUrlMapping): Promise<UrlMapping | null>;
   findByKey(key: UrlKey): Promise<UrlMapping | null>;
+  findRedirectTarget(key: UrlKey): Promise<RedirectTarget | null>;
   /** Newest first. Excludes deleted URLs. */
   listByOwner(ownerId: string, limit: number, cursor?: UrlCursor): Promise<UrlPage>;
   /** Returns null if the URL is missing, not owned, deleted, or its version changed. */
@@ -63,6 +70,7 @@ export interface UserRepository {
 export interface CustomDomainRepository {
   create(domain: { ownerId: string; hostname: string }): Promise<CustomDomain>;
   findByHostname(hostname: string): Promise<CustomDomain | null>;
+  findByIds(ids: string[]): Promise<CustomDomain[]>;
   listByOwner(ownerId: string): Promise<CustomDomain[]>;
 }
 

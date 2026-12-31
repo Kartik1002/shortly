@@ -17,15 +17,15 @@ Only describe a decision as something you *did* in an interview once it is **Imp
 
 | ID | Decision | Recommendation | Feature | Status |
 |---|---|---|---|---|
-| DEC-001 | Short-code generation | Random 7-char base62, insert and retry on conflict | F3 | Implemented (module only, no API yet) |
+| DEC-001 | Short-code generation | Random 7-char base62, insert and retry on conflict | F3 | Implemented |
 | DEC-002 | Primary key of links: `short_code` alone | Replaced before any code was written | F1 | Superseded by DEC-014 |
-| DEC-003 | Local environment | Tests use a temporary embedded PostgreSQL 17 (implemented). Docker for development and load tests is still open | F0 | Partly implemented |
+| DEC-003 | Local environment | Tests and benchmarks start temporary PostgreSQL 18 and Redis-compatible servers without Docker | F0 | Implemented |
 | DEC-004 | Data access | Prisma for CRUD and conflict-safe inserts; parameterized raw SQL for keyset pagination, expiry and ID leases | F1 | Implemented |
-| DEC-005 | Session model | 15-minute JWT access token plus rotating refresh token, stored hashed | F2 | Proposed |
+| DEC-005 | Session model | 15-minute JWT access token plus rotating refresh token, stored hashed | F2 | Token verification implemented; login proposed |
 | DEC-006 | Idempotent creation | `Idempotency-Key` header, PK `(owner_id, key)`, same transaction as the URL insert | F4 | Proposed |
-| DEC-007 | Redirect status | `302` with `Cache-Control: no-store` | F5 | Proposed |
-| DEC-008 | Pagination | Keyset cursor on `(created_at, domain_id, short_code)` | F6 | Implemented in repository, no API yet |
-| DEC-009 | Caching strategy | Cache-aside, TTL with jitter, negative caching, per-process single-flight | F8 | Proposed |
+| DEC-007 | Redirect status | `302` by default, `307` optional, with `Cache-Control: no-store` | F5 | Implemented |
+| DEC-008 | Pagination | Keyset cursor on `(created_at, domain_id, short_code)` | F6 | Implemented |
+| DEC-009 | Caching strategy | Cache-aside, TTL with jitter, negative caching, per-process coalescing | F8 | Implemented |
 | DEC-010 | Rate limiting | Token bucket in Redis, atomic through Lua; per-route failure policy | F9 | Proposed |
 | DEC-011 | Click pipeline | Redis Streams, separate worker process, batch writes | F10 | Proposed |
 | DEC-012 | Reliable cache invalidation | Transactional outbox for URL changes (not for clicks) | F11 | Proposed |
@@ -33,6 +33,8 @@ Only describe a decision as something you *did* in an interview once it is **Imp
 | DEC-014 | Primary key of links | `(domain_id, short_code)` | F1 | Implemented |
 | DEC-015 | Click events | No foreign key and no secondary index | F1 | Implemented |
 | DEC-016 | Second generator | Leased ID ranges scrambled with FF1 | F3 | Prototype |
+| DEC-017 | Cache invalidation | Versioned marker instead of `DEL` | F8 | Implemented |
+| DEC-018 | Express on Neon Functions | Loopback adapter around the normal Express app | F16 | Deployed 2026-12-31, without Redis |
 
 Full entries are added when a feature is designed.
 
@@ -40,7 +42,7 @@ Full entries are added when a feature is designed.
 
 ### Decision ID: DEC-001
 
-**Status:** Implemented as a module. The URL creation API does not exist yet.
+**Status:** Implemented
 
 **Feature:** Short-code generation
 
@@ -262,6 +264,160 @@ How can several servers generate unique IDs without calling the database every t
 
 **My understanding:**
 It is like handing each cashier a roll of numbered tickets. They need not ask for every number, and nobody minds if a roll is thrown away half used.
+
+---
+
+### Decision ID: DEC-009
+
+**Status:** Implemented
+
+**Feature:** Redirect cache
+
+**Problem:**
+Every redirect of a popular link repeats the same database read.
+
+**Context:**
+Redirects are read far more often than links change.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Cache-aside | Simple; works without Redis | First request is slow; needs invalidation |
+| Write-through | Cache is warm after a write | Stores links nobody visits; writes depend on Redis |
+| In-process memory only | Fastest | Each server has its own copy to invalidate |
+
+**Decision made:**
+Cache-aside in Redis, with a TTL, negative caching and request coalescing.
+
+**Reason for selection:**
+Redis stays optional. If it fails, the same code path reads PostgreSQL.
+
+**Implementation:**
+[url-cache](../app/server/src/modules/url-cache). Details in [caching.md](caching.md).
+
+**Trade-offs:**
+Redirects are eventually consistent, and there is one more system to run.
+
+**Scalability implications:**
+Repeated reads move from PostgreSQL to Redis. A single very hot link still lives on one Redis node.
+
+**Alternative at larger scale:**
+Add a very short in-process cache for hot links, or answer at the network edge.
+
+**Interview question:**
+How did you add caching without making Redis a point of failure?
+
+**Interview answer:**
+"The cache never throws. Any Redis error counts as a miss, and we read PostgreSQL. Commands time out after 100 milliseconds and are not queued while Redis is down. I tested it with Redis down and with a Redis that accepts commands but does not answer."
+
+**Follow-up questions:**
+- What happens to PostgreSQL when Redis suddenly fails under load?
+- Why does the health check ignore Redis?
+- Why coalesce per process and not with a Redis lock?
+
+**My understanding:**
+Redis is a notepad next to the filing cabinet. It saves walking, but if the notepad is lost, the cabinet still has everything.
+
+---
+
+### Decision ID: DEC-017
+
+**Status:** Implemented
+
+**Feature:** Cache invalidation
+
+**Problem:**
+A slow reader can store an old value just after the cache was cleared.
+
+**Context:**
+The visitor would then be sent to the old destination until the TTL ends.
+
+**Options considered:** `DEL`; `DEL` twice with a delay; a versioned marker.
+
+**Decision made:**
+Replace the entry with `<version>|stale` for 30 seconds, and refuse older writes with a Lua script.
+
+**Reason for selection:**
+The marker keeps the version, so old writes can be recognized. A second delayed delete depends on guessing the delay.
+
+**Implementation:**
+`SET_UNLESS_OLDER` in [redis-url-cache.ts](../app/server/src/modules/url-cache/redis-url-cache.ts). When we replaced the marker with `DEL` as an experiment, the test for late writes failed as expected.
+
+**Trade-offs:**
+A read slower than 30 seconds can still store an old value. A lost invalidation is not retried.
+
+**Scalability implications:**
+Each write touches one key, so it also works on Redis Cluster.
+
+**Alternative at larger scale:**
+Send invalidations through an outbox (F11), so that a crash cannot lose them.
+
+**Interview question:**
+How do you stop stale data from returning after you invalidate a cache?
+
+**Interview answer:**
+"Deleting the key isn't enough, because a request that already read the old row can write it back. Each link has a version number. When it changes, I store a marker with the new version, and a Lua script rejects writes with an older one."
+
+**Follow-up questions:**
+- Why must the check and write be one step?
+- What happens if Redis is down during the update?
+
+**My understanding:**
+If I only erase a whiteboard, someone with old notes can write the old text again. If I write "version 2 is coming", they see that their notes are out of date.
+
+---
+
+### Decision ID: DEC-018
+
+**Status:** Deployed on 2026-12-31 without Redis. Create, read, list, redirect, update and delete were checked on the live URL.
+
+**Feature:** Running on Neon Functions
+
+**Problem:**
+Neon Functions call a web-standard `fetch(request)` handler. Express needs Node's own request and response objects.
+
+**Context:**
+Express is a project requirement, and the same app should also run as a normal server.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Pass requests to Express over a private loopback server | Express sees ordinary HTTP; about 50 lines | A small extra hop; response streaming is not tested |
+| Rewrite with Hono | Native fit | Drops Express |
+| Imitate Node's request objects | No extra hop | Easy to get subtly wrong |
+
+**Decision made:**
+Loopback adapter, used only by the Neon entry point.
+
+**Reason for selection:**
+The application stays unchanged, and the adapter is easy to delete.
+
+**Implementation:**
+[fetch-adapter.ts](../app/server/src/shared/fetch-adapter.ts), [api.mts](../app/server/neon/api.mts), [neon.ts](../neon.ts)
+
+**Trade-offs:**
+Request bodies are read into memory. That is fine for a 16 KB limit, not for uploads. Neon offers no Redis, so it needs an external one or runs without a cache.
+
+**Scalability implications:**
+Each isolate has its own pool of 5 connections and its own coalescing.
+
+**Alternative at larger scale:**
+Run the normal Node server on a container host close to Redis.
+
+**Interview question:**
+How did you run Express on a platform that doesn't support it directly?
+
+**Interview answer:**
+"The platform passes web-standard requests and Express expects Node ones. I wrote a small adapter that sends each request to Express over a local connection. The app didn't change, so I can still run it as a normal server."
+
+**Follow-up questions:**
+- Why must the adapter keep the original `Host` header?
+- What does the extra hop cost?
+
+**My understanding:**
+It is a plug adapter: neither the wall socket nor the device changes.
 
 ---
 

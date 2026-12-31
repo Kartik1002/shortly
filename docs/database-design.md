@@ -26,9 +26,9 @@ User 1──* CustomDomain 1──* UrlMapping 1──* UrlAnalytics (one row pe
 
 A seventh table, `id_range_counters`, supports the leased-range generator. See [short-code-generation.md](short-code-generation.md).
 
-**The platform domain.** A primary key column cannot be null, so links on Shortly's own hostname also need a domain row. The migration inserts one with a fixed ID and no owner. Its hostname, `shortly.localhost`, must be changed for each real environment.
+**The platform domain.** A primary key column cannot be null, so links on Shortly's own hostname also need a domain row. The migration inserts one with a fixed ID and no owner. Its hostname, `shortly.localhost`, is only a label: the server recognizes its own hostnames through `PLATFORM_HOSTNAMES`.
 
-**Not enforced by the database:** that a link's owner also owns its custom domain. The URL creation service must check this.
+**Not enforced by the database:** that a link's owner also owns its custom domain. The URL service checks this.
 
 ## Why the key is `(domain_id, short_code)`
 
@@ -172,15 +172,15 @@ Closing an account will need an explicit process that handles links and domains 
 | Variable | Neon endpoint | Used by |
 |---|---|---|
 | `DATABASE_URL` | Pooled (`-pooler`) | Application, seed |
-| `DIRECT_URL` | Direct | Migrations, which need session-level locks |
+| `DATABASE_URL_UNPOOLED` | Direct | Migrations, which need session-level locks |
 
 [client.ts](../packages/database/src/client.ts) uses a standard PostgreSQL pool because Express is a long-running process. Limit `poolMax` so that instances multiplied by pool size stays within the database's limits.
 
 ## Commands
 
 ```bash
-cp .env.example .env   # add Neon connection strings
 npm install
+neon env pull          # writes connection strings to .env.local; add JWT_SECRET yourself
 npm run db:generate
 npm run db:migrate
 npm run db:seed        # optional demo data

@@ -4,5 +4,5 @@
     "types": ["node", "jest"],
     "paths": { "@shortly/database": ["../../packages/database/src/index.ts"] }
   },
-  "include": ["src", "test"]
+  "include": ["src", "neon", "scripts", "test"]
 }

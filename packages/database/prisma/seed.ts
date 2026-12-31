@@ -53,7 +53,8 @@ export async function seed(db: PrismaClient): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  config({ path: path.join(__dirname, "../../../.env"), quiet: true });
+  const root = path.join(__dirname, "../../..");
+  config({ path: [path.join(root, ".env.local"), path.join(root, ".env")], quiet: true });
   if (process.env.NODE_ENV === "production") throw new Error("Refusing to seed production");
   const db = createDatabase({ connectionString: process.env.DATABASE_URL ?? "" });
   try {

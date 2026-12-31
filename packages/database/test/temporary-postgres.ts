@@ -30,16 +30,34 @@ export async function startTemporaryPostgres(): Promise<TemporaryPostgres> {
   return {
     url: `postgresql://postgres:postgres@localhost:${port}/shortly`,
     async stop() {
-      await server.stop();
+      if (process.platform === "win32") {
+        stopCleanlyOnWindows(databaseDir);
+        // Private field: tells the library that its server is already gone.
+        Reflect.set(server, "process", undefined);
+      } else {
+        await server.stop();
+      }
       await rm(databaseDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     },
   };
 }
 
+/**
+ * On Windows the library force-kills the process tree. PostgreSQL can start a
+ * new worker during that, and the orphan keeps our process from exiting.
+ */
+function stopCleanlyOnWindows(databaseDir: string): void {
+  const pgCtl = path.join(
+    __dirname,
+    "../../../node_modules/@embedded-postgres/windows-x64/native/bin/pg_ctl.exe",
+  );
+  execFileSync(pgCtl, ["stop", "-D", databaseDir, "-m", "fast", "-w"], { stdio: "ignore" });
+}
+
 export function runPrisma(args: string[], url: string): string {
   return execFileSync(process.execPath, [require.resolve("prisma/build/index.js"), ...args], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, DIRECT_URL: url },
+    env: { ...process.env, DATABASE_URL_UNPOOLED: url },
     encoding: "utf8",
   });
 }

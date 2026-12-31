@@ -2,12 +2,12 @@
 
 How Shortly grows, and what evidence justifies each step.
 
-**Current state:** The Stage 1 database layer and short-code module exist. There is no HTTP API yet. Everything else is a plan.
+**Current state:** Stage 2 works locally: an Express API with PostgreSQL and an optional Redis cache. The API also runs on Neon Functions with Neon PostgreSQL, but without Redis. Login, rate limiting and analytics do not exist yet.
 
 | Stage | Architecture | Scope | Status |
 |---|---|---|---|
-| 1 | Single PostgreSQL | Build | In progress |
-| 2 | PostgreSQL + Redis | Build | Planned |
+| 1 | Single PostgreSQL | Build | Done |
+| 2 | PostgreSQL + Redis | Build | Done locally |
 | 3 | Async analytics and workers | Build | Planned |
 | 4 | Hash-based logical partitioning | Local experiment | Planned |
 | 5 | Distributed key-value storage | Design only | Proposal |
@@ -19,15 +19,15 @@ This project does not support trillions of links. Stages 5 and 6 explain how it 
 
 | ID | Feature | Main concepts | Status |
 |---|---|---|---|
-| F0 | Express foundation: config, logging, errors, health, shutdown | Failure handling | Next |
+| F0 | Express foundation: config, logging, errors, health, shutdown | Failure handling | Done |
 | F1 | Database schema and repositories | Composite keys, indexes | Done |
-| F2 | Authentication | JWT, refresh rotation | Planned |
-| F3 | Short codes and URL creation API | Uniqueness, retries | Module done, API planned |
+| F2 | Authentication | JWT, refresh rotation | Token verification only; next |
+| F3 | Short codes and URL creation API | Uniqueness, retries | Done |
 | F4 | Idempotent creation | Transactions, isolation | Table only |
-| F5 | Redirect | Hot path, HTTP caching | Planned |
-| F6 | Link management | Cursor pagination, optimistic locking | Repository done, API planned |
-| F7 | PostgreSQL-only benchmark | Load testing, pooling | Planned |
-| F8 | Redis cache and comparison | Invalidation, stampede | Planned |
+| F5 | Redirect | Hot path, HTTP caching | Done |
+| F6 | Link management | Cursor pagination, optimistic locking | Done |
+| F7 | PostgreSQL-only benchmark | Load testing, pooling | Done locally |
+| F8 | Redis cache and comparison | Invalidation, stampede | Done |
 | F9 | Rate limiting and URL safety | Atomic Lua, abuse | Planned |
 | F10 | Click pipeline | Streams, at-least-once delivery | Tables only |
 | F11 | Outbox for cache invalidation | Dual-write problem | Planned |
@@ -35,17 +35,19 @@ This project does not support trillions of links. Stages 5 and 6 explain how it 
 | F13 | Partitioning experiment | Virtual buckets, consistent hashing | Planned |
 | F14 | Failure testing | Backpressure, degradation | Planned |
 | F15 | Next.js client | API-only frontend | Planned |
-| F16 | Deployment | Neon, Vercel, connection limits | Planned |
+| F16 | Deployment | Neon, Vercel, connection limits | API on Neon; Redis and client missing |
 
 The PostgreSQL-only benchmark comes before Redis, so there is a real baseline to compare with.
 
-## API modules (proposed)
+## API modules
+
+URLs, redirect and health exist. See [url-api.md](url-api.md). The rest is proposed.
 
 | Module | Endpoints |
 |---|---|
 | Auth | `POST /api/v1/auth/register`, `/login`, `/refresh`, `/logout` |
-| URLs | `POST`, `GET /api/v1/urls`; `GET`, `PATCH`, `DELETE /api/v1/urls/:domainId/:shortCode` |
-| Analytics | `GET /api/v1/urls/:domainId/:shortCode/analytics?from=&to=` |
+| URLs | `POST`, `GET /api/v1/urls`; `GET`, `PATCH`, `DELETE /api/v1/urls/:code` |
+| Analytics | `GET /api/v1/urls/:code/analytics?from=&to=` |
 | Domains | `POST`, `GET /api/v1/domains`; `POST /api/v1/domains/:id/verify` |
 | Redirect | `GET /:shortCode`, with the domain taken from the `Host` header |
 | Operations | `GET /health/live`, `GET /health/ready`, `GET /docs` |
@@ -79,7 +81,7 @@ Visitor ----> Express /:code -------^
 - **Complexity added:** Migrations and connection pooling.
 - **Trade-offs accepted:** PostgreSQL is a single point of failure, and every redirect uses a database connection.
 - **Built so far:** Schema, migration, repositories and code generation. See [database-design.md](database-design.md).
-- **Trigger for next stage:** The F7 benchmark shows how redirects behave when PostgreSQL serves every read. Redis is a project requirement, so we will build Stage 2 either way and report honestly how much it helped.
+- **Trigger for next stage:** Redis is a project requirement, so we built Stage 2 either way. In the local baseline, PostgreSQL alone served about 1,100 redirects per second, and more users only added waiting time.
 
 ## Stage 2: PostgreSQL + Redis
 
@@ -95,6 +97,8 @@ Visitor --> Express --> Redis -- hit --> 302
 - **Components introduced:** Redis for caching, later also for rate limiting.
 - **Complexity added:** Invalidation, stampede protection, timeouts and fallback.
 - **Trade-offs accepted:** A changed link may redirect to its old destination for a short, bounded time.
+- **Built:** see [caching.md](caching.md).
+- **Measured locally:** about twice the throughput on normal traffic, and no gain for a single hot link. See [benchmark-results.md](benchmark-results.md).
 - **Trigger for next stage:** We need click analytics, and writing to PostgreSQL during each redirect would undo the benefit of the cache.
 
 ## Stage 3: Asynchronous analytics and background workers

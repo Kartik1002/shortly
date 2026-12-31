@@ -6,3 +6,4 @@ coverage/
 !.env.example
 packages/database/src/generated/
 .embedded-pg/
+.neon

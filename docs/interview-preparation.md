@@ -24,9 +24,9 @@ Be precise about what is real:
 | F2 Authentication | Listed | After implementation |
 | F3 Short codes | Listed | Started, 4 answers below |
 | F4 Idempotency | Listed | After implementation |
-| F5 Redirect | Listed | After implementation |
-| F6 Link management | Listed | After implementation |
-| F8 Caching | Listed | After implementation |
+| F5 Redirect | Listed | Started, 2 answers below |
+| F6 Link management | Listed | Started, 2 answers below |
+| F8 Caching | Listed | Started, 4 answers below |
 | F9 Rate limiting | Listed | After implementation |
 | F10-F12 Analytics and outbox | Listed | After implementation |
 | F13 Partitioning | Listed | After implementation |
@@ -195,6 +195,114 @@ Be precise about what is real:
 **SQL or code snippet:** `1e12 / 62^7 = 0.28`, `1e12 / 62^8 = 0.0046`
 **Trade-offs:** Links get one character longer. Leased ranges would avoid it but add a counter and a secret key. This is a calculation, not something I have tested.
 **Follow-up questions:** How does ID leasing work? Why is a unique constraint still needed with it?
+
+## F5 Redirect: answers
+
+### LEVEL 1
+
+#### Q: Why `302` and not `301`?
+
+**Short answer:** "Browsers can remember a 301 indefinitely. If the owner changes the link, those visitors never see it, and we can't count their clicks."
+**Detailed explanation:** A `302` with `no-store` makes every visit come to our server. `307` does the same and also keeps the HTTP method.
+**Example from our code:** [redirect.routes.ts](../app/server/src/modules/redirect/redirect.routes.ts)
+**SQL or code snippet:** `res.status(redirectStatus).set("Location", destinationUrl).end()`
+**Trade-offs:** We serve more requests than with `301`.
+**Follow-up questions:** When would `301` be right? Can a `410` be cached by a browser?
+
+### LEVEL 2
+
+#### Q: What happens inside one redirect, and how many database reads does it need?
+
+**Short answer:** "I turn the hostname into a domain and look up the domain and code. With a cache hit there are no database reads. With a miss there is one, by primary key. A custom domain can need one more, about once a minute per server."
+**Detailed explanation:** Status and expiry are checked on every request, even for cached links, because time passes while a link is in the cache.
+**Example from our code:** [redirect.service.ts](../app/server/src/modules/redirect/redirect.service.ts)
+**SQL or code snippet:** `SELECT destination_url, redirect_status, status, expires_at, version FROM url_mappings WHERE domain_id = $1 AND short_code = $2`
+**Trade-offs:** Clicks are not counted yet. That will happen asynchronously.
+**Follow-up questions:** Why separate this path from the management API? Why 404 for a disabled link but 410 for a deleted one?
+
+## F6 Link management: answers
+
+### LEVEL 2
+
+#### Q: Two people edit the same link at the same time. What happens?
+
+**Short answer:** "Each link has a version. The update only works if the version is still the one the client read. The second person gets a 409 and has to reload."
+**Detailed explanation:** This is optimistic locking. Nobody waits for a lock; we detect the conflict when writing.
+**Example from our code:** `update` in [prisma-url-mapping-repository.ts](../packages/database/src/repositories/prisma-url-mapping-repository.ts)
+**SQL or code snippet:** `UPDATE url_mappings SET ..., version = version + 1 WHERE domain_id = $1 AND short_code = $2 AND owner_id = $3 AND version = $4`
+**Trade-offs:** If the client leaves out the version, only changes during the request itself are detected.
+**Follow-up questions:** When is pessimistic locking better? Why is no explicit transaction needed?
+
+#### Q: How do you validate a destination URL?
+
+**Short answer:** "I parse it with the standard URL parser and allow only http and https. Checking the text itself is risky, because browsers ignore some characters, like a tab inside 'javascript'."
+**Detailed explanation:** I also reject usernames in URLs, because `https://bank.com@evil.com` goes to evil.com, and links to Shortly itself, which could loop.
+**Example from our code:** `destinationUrlSchema` in [url.schemas.ts](../app/server/src/modules/urls/url.schemas.ts)
+**SQL or code snippet:** `["http:", "https:"].includes(new URL(value).protocol)`
+**Trade-offs:** This does not detect phishing or malware sites. That needs a reputation service.
+**Follow-up questions:** Is this server-side request forgery? (No: we never fetch the URL.)
+
+## F8 Caching: answers
+
+### LEVEL 1
+
+#### Q: What is cache-aside?
+
+**Short answer:** "The application checks the cache first. On a miss it reads the database and stores the result for next time."
+**Detailed explanation:** The database stays the source of truth, so losing the cache loses no data.
+**Example from our code:** `find` in [cached-url-lookup.ts](../app/server/src/modules/url-cache/cached-url-lookup.ts)
+**SQL or code snippet:** `return cached.hit ? cached.url : this.load(key)`
+**Trade-offs:** The first request is slower, and we must invalidate after changes.
+**Follow-up questions:** How does it differ from write-through?
+
+### LEVEL 2
+
+#### Q: What is a cache stampede, and how did you handle it?
+
+**Short answer:** "When a popular entry expires, many requests miss together and all hit the database. In my server they share one read. In a test, 100 concurrent requests caused one database read."
+**Detailed explanation:** The first request stores its promise in a map, and the others wait for it. TTLs also vary by up to 10%, so entries don't all expire together.
+**Example from our code:** `load` in the same file.
+**SQL or code snippet:** `const running = this.inFlight.get(id); if (running) return running;`
+**Trade-offs:** It works per process. With ten servers there can be ten reads, which is still fine.
+**Follow-up questions:** Why not a Redis lock? What if the shared read fails?
+
+#### Q: Do you delete the cache before or after the database update?
+
+**Short answer:** "After the commit. If I cleared it first, another request could load the old row again before my update was saved."
+**Detailed explanation:** Even afterwards, a slow reader could write the old value back, so I leave a versioned marker instead of deleting the key.
+**Example from our code:** `applyChanges` in [url.service.ts](../app/server/src/modules/urls/url.service.ts)
+**SQL or code snippet:** `if version and version > tonumber(ARGV[1]) then return 0 end`
+**Trade-offs:** If the process crashes between commit and invalidation, the old value can live until its TTL ends.
+**Follow-up questions:** How would an outbox fix that?
+
+### LEVEL 3
+
+#### Q: One link suddenly gets most of the traffic. What do you do?
+
+**Short answer:** "Redis takes that load off PostgreSQL, but one key still lives on one Redis node. Next I would keep hot links in each server's memory for about a second, and after that serve them from the network edge."
+**Detailed explanation:** Hashing spreads different keys. It cannot split one key.
+**Example from our code:** Hot-link scenario in [redirect.js](../load-tests/redirect.js), results in [benchmark-results.md](benchmark-results.md). In my local test, Redis cut database reads for this traffic from 114 to 37 per 1,000 requests, but throughput did not improve.
+**SQL or code snippet:** `hot && Math.random() < 0.9 ? 0 : ...`
+**Trade-offs:** Each extra cache layer makes updates take longer to reach everyone. The in-memory layer is a proposal, not built.
+**Follow-up questions:** How would you detect a hot key?
+
+#### Q: Did Redis actually make it faster?
+
+**Short answer:** "On normal traffic, yes. On my laptop, throughput about doubled and database reads fell by about 97%. For one very popular link it made no real difference, because simultaneous requests already shared one database read."
+**Detailed explanation:** The benefit depends on the hit ratio. With visits spread over 100,000 links, only 45% hit the cache and throughput rose 1.6 times.
+**Example from our code:** [benchmark-redirect.ts](../app/server/scripts/benchmark-redirect.ts), [results](benchmark-results.md)
+**SQL or code snippet:** `npm run build && npm run bench -- <path to k6>`
+**Trade-offs:** k6, the API and both databases shared one laptop. The numbers compare two setups. They do not show production capacity.
+**Follow-up questions:** What limits throughput now? How would the result change with a remote database?
+
+#### Q: Throughput stays flat when you add users, but latency rises. Why?
+
+**Short answer:** "The system is already at its limit, so extra requests wait in line. In my PostgreSQL-only test, going from 10 to 200 users kept throughput near 1,100 per second, while median latency rose from about 8 to 184 milliseconds."
+**Detailed explanation:** Little's Law says: requests in progress = throughput × latency. If throughput cannot grow, 20 times more users means about 20 times more latency.
+**Example from our code:** The 10, 50 and 200 user scenarios in [benchmark-redirect.ts](../app/server/scripts/benchmark-redirect.ts)
+**SQL or code snippet:** `200 users / 1,067 per second = about 187 ms`
+**Trade-offs:** A larger connection pool helps only if connections are the limit. I have not proved which resource is.
+**Follow-up questions:** How would you find the bottleneck? Why use an arrival-rate test?
 
 ## Answer template
 

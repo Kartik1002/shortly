@@ -1,4 +1,5 @@
 import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
 import { PrismaClient } from "./generated/prisma/client";
 
 export interface DatabaseOptions {
@@ -8,6 +9,8 @@ export interface DatabaseOptions {
   poolMax?: number;
   /** How long a request may wait for a connection before failing. */
   connectionTimeoutMs?: number;
+  /** Receives the pool, for hosts that must manage its idle connections. */
+  onPool?: (pool: Pool) => void;
 }
 
 /**
@@ -18,16 +21,17 @@ export function createDatabase({
   connectionString,
   poolMax = 10,
   connectionTimeoutMs = 5_000,
+  onPool,
 }: DatabaseOptions): PrismaClient {
   if (!connectionString) throw new Error("A database connection string is required");
   if (!Number.isInteger(poolMax) || poolMax < 1) {
     throw new Error("poolMax must be a positive integer");
   }
-  return new PrismaClient({
-    adapter: new PrismaPg({
-      connectionString,
-      max: poolMax,
-      connectionTimeoutMillis: connectionTimeoutMs,
-    }),
+  const pool = new Pool({
+    connectionString,
+    max: poolMax,
+    connectionTimeoutMillis: connectionTimeoutMs,
   });
+  onPool?.(pool);
+  return new PrismaClient({ adapter: new PrismaPg(pool, { disposeExternalPool: true }) });
 }

@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient, UrlStatus } from "../generated/prisma/client";
 import type {
   NewUrlMapping,
+  RedirectTarget,
   UrlCursor,
   UrlKey,
   UrlMapping,
@@ -25,6 +26,19 @@ export class PrismaUrlMappingRepository implements UrlMappingRepository {
   findByKey({ domainId, shortCode }: UrlKey): Promise<UrlMapping | null> {
     return this.db.urlMapping.findUnique({
       where: { domainId_shortCode: { domainId, shortCode } },
+    });
+  }
+
+  findRedirectTarget({ domainId, shortCode }: UrlKey): Promise<RedirectTarget | null> {
+    return this.db.urlMapping.findUnique({
+      where: { domainId_shortCode: { domainId, shortCode } },
+      select: {
+        destinationUrl: true,
+        redirectStatus: true,
+        status: true,
+        expiresAt: true,
+        version: true,
+      },
     });
   }
 
