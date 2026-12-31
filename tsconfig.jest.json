@@ -1,0 +1,7 @@
+{
+  // Jest's sandbox cannot run a native import(), which Prisma's generated client
+  // uses. Compiling to CommonJS turns it into require(). Types are checked by
+  // `npm run typecheck`, not by Jest.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "module": "CommonJS", "moduleResolution": "Node10", "isolatedModules": true }
+}

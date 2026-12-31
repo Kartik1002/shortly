@@ -1,0 +1,60 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+export interface TemporaryPostgres {
+  url: string;
+  stop(): Promise<void>;
+}
+
+/** Starts a real, throwaway PostgreSQL server that listens on localhost. */
+export async function startTemporaryPostgres(): Promise<TemporaryPostgres> {
+  const { default: EmbeddedPostgres } = await import("embedded-postgres");
+  const port = await freePort();
+  const databaseDir = await mkdtemp(path.join(tmpdir(), "shortly-pg-"));
+  const server = new EmbeddedPostgres({
+    databaseDir,
+    port,
+    user: "postgres",
+    password: "postgres",
+    persistent: false,
+    initdbFlags: ["--encoding=UTF8", "--locale=C"],
+    postgresFlags: ["-c", "listen_addresses=localhost"],
+    onLog: () => undefined,
+  });
+  await server.initialise();
+  await server.start();
+  await server.createDatabase("shortly");
+  return {
+    url: `postgresql://postgres:postgres@localhost:${port}/shortly`,
+    async stop() {
+      await server.stop();
+      await rm(databaseDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    },
+  };
+}
+
+export function runPrisma(args: string[], url: string): string {
+  return execFileSync(process.execPath, [require.resolve("prisma/build/index.js"), ...args], {
+    cwd: path.join(__dirname, ".."),
+    env: { ...process.env, DIRECT_URL: url },
+    encoding: "utf8",
+  });
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "localhost", () => {
+      const address = probe.address();
+      probe.close(() =>
+        address && typeof address === "object"
+          ? resolve(address.port)
+          : reject(new Error("No free port")),
+      );
+    });
+  });
+}

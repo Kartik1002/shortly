@@ -1,0 +1,176 @@
+PostgreSQL 17.12 on x86_64-windows, compiled by msvc-19.44.35229, 64-bit
+
+### Redirect lookup
+SELECT * FROM url_mappings WHERE domain_id = '00000000-0000-7000-8000-000000000001' AND short_code = 'c000777'
+
+Index Scan using url_mappings_pkey on url_mappings  (cost=0.42..8.44 rows=1 width=109) (actual time=0.011..0.011 rows=1 loops=1)
+  Index Cond: ((domain_id = '00000000-0000-7000-8000-000000000001'::uuid) AND ((short_code)::text = 'c000777'::text))
+  Buffers: shared hit=4
+Planning Time: 0.078 ms
+Execution Time: 0.021 ms
+
+### List by owner, first page
+SELECT * FROM url_mappings
+WHERE owner_id = '00000000-0000-7000-8000-000000000007' AND status <> 'DELETED' 
+ORDER BY created_at DESC, domain_id DESC, short_code DESC
+LIMIT 21
+
+Limit  (cost=4.38..88.06 rows=21 width=109) (actual time=0.038..0.040 rows=21 loops=1)
+  Buffers: shared hit=25
+  ->  Incremental Sort  (cost=4.38..1984.72 rows=497 width=109) (actual time=0.038..0.038 rows=21 loops=1)
+        Sort Key: created_at DESC, domain_id DESC, short_code COLLATE "C" DESC
+        Presorted Key: created_at
+        Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 27kB  Peak Memory: 27kB
+        Buffers: shared hit=25
+        ->  Index Scan using url_mappings_owner_id_created_at_idx on url_mappings  (cost=0.42..1962.36 rows=497 width=109) (actual time=0.012..0.030 rows=22 loops=1)
+              Index Cond: (owner_id = '00000000-0000-7000-8000-000000000007'::uuid)
+              Filter: (status <> 'DELETED'::url_status)
+              Buffers: shared hit=25
+Planning Time: 0.085 ms
+Execution Time: 0.051 ms
+
+### List by owner, after 400 URLs (cursor)
+SELECT * FROM url_mappings
+WHERE owner_id = '00000000-0000-7000-8000-000000000007' AND status <> 'DELETED' AND (created_at, domain_id, short_code) < ('2026-03-28 20:26:34.326+05:30', '00000000-0000-7000-8000-000000000001', 'c400007')
+ORDER BY created_at DESC, domain_id DESC, short_code DESC
+LIMIT 21
+
+Limit  (cost=4.50..90.06 rows=21 width=109) (actual time=0.052..0.054 rows=21 loops=1)
+  Buffers: shared hit=26
+  ->  Incremental Sort  (cost=4.50..411.92 rows=100 width=109) (actual time=0.051..0.052 rows=21 loops=1)
+        Sort Key: created_at DESC, domain_id DESC, short_code COLLATE "C" DESC
+        Presorted Key: created_at
+        Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 27kB  Peak Memory: 27kB
+        Buffers: shared hit=26
+        ->  Index Scan using url_mappings_owner_id_created_at_idx on url_mappings  (cost=0.42..407.42 rows=100 width=109) (actual time=0.011..0.046 rows=22 loops=1)
+              Index Cond: ((owner_id = '00000000-0000-7000-8000-000000000007'::uuid) AND (created_at <= '2026-03-28 20:26:34.326+05:30'::timestamp with time zone))
+              Filter: ((status <> 'DELETED'::url_status) AND (ROW(created_at, domain_id, (short_code)::text) < ROW('2026-03-28 20:26:34.326+05:30'::timestamp with time zone, '00000000-0000-7000-8000-000000000001'::uuid, 'c400007'::text)))
+              Rows Removed by Filter: 1
+              Buffers: shared hit=26
+Planning Time: 0.062 ms
+Execution Time: 0.063 ms
+
+### List by owner, after 400 URLs (OFFSET)
+SELECT * FROM url_mappings
+WHERE owner_id = '00000000-0000-7000-8000-000000000007' AND status <> 'DELETED' 
+ORDER BY created_at DESC, domain_id DESC, short_code DESC
+LIMIT 21 OFFSET 400
+
+Limit  (cost=1642.95..1643.00 rows=21 width=109) (actual time=1.176..1.178 rows=21 loops=1)
+  Buffers: shared hit=494
+  ->  Sort  (cost=1641.95..1643.19 rows=497 width=109) (actual time=1.142..1.167 rows=421 loops=1)
+        Sort Key: created_at DESC, domain_id DESC, short_code COLLATE "C" DESC
+        Sort Method: quicksort  Memory: 91kB
+        Buffers: shared hit=494
+        ->  Bitmap Heap Scan on url_mappings  (cost=20.27..1619.69 rows=497 width=109) (actual time=0.137..0.946 rows=500 loops=1)
+              Recheck Cond: (owner_id = '00000000-0000-7000-8000-000000000007'::uuid)
+              Filter: (status <> 'DELETED'::url_status)
+              Heap Blocks: exact=488
+              Buffers: shared hit=494
+              ->  Bitmap Index Scan on url_mappings_owner_id_created_at_idx  (cost=0.00..20.15 rows=497 width=0) (actual time=0.073..0.073 rows=500 loops=1)
+                    Index Cond: (owner_id = '00000000-0000-7000-8000-000000000007'::uuid)
+                    Buffers: shared hit=6
+Planning Time: 0.148 ms
+Execution Time: 1.204 ms
+
+### Daily analytics for 30 days
+SELECT date, click_count FROM url_analytics
+WHERE domain_id = '00000000-0000-7000-8000-000000000001' AND short_code = 'c000777' AND date BETWEEN current_date - 29 AND current_date
+ORDER BY date
+
+Index Scan using url_analytics_pkey on url_analytics  (cost=0.43..59.93 rows=30 width=12) (actual time=0.012..0.032 rows=30 loops=1)
+  Index Cond: ((domain_id = '00000000-0000-7000-8000-000000000001'::uuid) AND ((short_code)::text = 'c000777'::text) AND (date >= (CURRENT_DATE - 29)) AND (date <= CURRENT_DATE))
+  Buffers: shared hit=33
+Planning Time: 0.064 ms
+Execution Time: 0.041 ms
+
+### Overdue URLs
+SELECT domain_id, short_code FROM url_mappings
+WHERE status = 'ACTIVE' AND expires_at <= now()
+ORDER BY expires_at LIMIT 100
+
+Limit  (cost=0.29..398.44 rows=100 width=32) (actual time=0.006..0.078 rows=100 loops=1)
+  Buffers: shared hit=102
+  ->  Index Scan using url_mappings_active_expires_at_idx on url_mappings  (cost=0.29..912.05 rows=229 width=32) (actual time=0.005..0.073 rows=100 loops=1)
+        Index Cond: (expires_at <= now())
+        Buffers: shared hit=102
+Planning Time: 0.054 ms
+Execution Time: 0.087 ms
+
+### Custom domains by owner
+SELECT * FROM custom_domains WHERE owner_id = '00000000-0000-7000-8000-000000000007'
+
+Bitmap Heap Scan on custom_domains  (cost=4.32..20.12 rows=5 width=73) (actual time=0.011..0.014 rows=5 loops=1)
+  Recheck Cond: (owner_id = '00000000-0000-7000-8000-000000000007'::uuid)
+  Heap Blocks: exact=5
+  Buffers: shared hit=7
+  ->  Bitmap Index Scan on custom_domains_owner_id_idx  (cost=0.00..4.32 rows=5 width=0) (actual time=0.006..0.007 rows=5 loops=1)
+        Index Cond: (owner_id = '00000000-0000-7000-8000-000000000007'::uuid)
+        Buffers: shared hit=2
+Planning Time: 0.055 ms
+Execution Time: 0.021 ms
+
+### List by owner WITHOUT the index
+SELECT * FROM url_mappings
+WHERE owner_id = '00000000-0000-7000-8000-000000000007' AND status <> 'DELETED' 
+ORDER BY created_at DESC, domain_id DESC, short_code DESC
+LIMIT 21
+
+Limit  (cost=12751.60..12754.05 rows=21 width=109) (actual time=46.554..53.364 rows=21 loops=1)
+  Buffers: shared hit=7763 read=964
+  ->  Gather Merge  (cost=12751.60..12799.91 rows=414 width=109) (actual time=46.552..53.360 rows=21 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=7763 read=964
+        ->  Sort  (cost=11751.58..11752.10 rows=207 width=109) (actual time=20.742..20.744 rows=20 loops=3)
+              Sort Key: created_at DESC, domain_id DESC, short_code COLLATE "C" DESC
+              Sort Method: top-N heapsort  Memory: 29kB
+              Buffers: shared hit=7763 read=964
+              Worker 0:  Sort Method: top-N heapsort  Memory: 29kB
+              Worker 1:  Sort Method: top-N heapsort  Memory: 30kB
+              ->  Parallel Seq Scan on url_mappings  (cost=0.00..11746.00 rows=207 width=109) (actual time=0.231..20.540 rows=167 loops=3)
+                    Filter: ((status <> 'DELETED'::url_status) AND (owner_id = '00000000-0000-7000-8000-000000000007'::uuid))
+                    Rows Removed by Filter: 166500
+                    Buffers: shared hit=7657 read=964
+Planning Time: 0.118 ms
+Execution Time: 53.402 ms
+
+### Overdue URLs WITHOUT the index
+SELECT domain_id, short_code FROM url_mappings
+WHERE status = 'ACTIVE' AND expires_at <= now()
+ORDER BY expires_at LIMIT 100
+
+Limit  (cost=13269.98..13281.65 rows=100 width=32) (actual time=50.929..58.004 rows=100 loops=1)
+  Buffers: shared hit=7795 read=900
+  ->  Gather Merge  (cost=13269.98..13292.15 rows=190 width=32) (actual time=50.928..57.997 rows=100 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=7795 read=900
+        ->  Sort  (cost=12269.95..12270.19 rows=95 width=32) (actual time=25.144..25.146 rows=46 loops=3)
+              Sort Key: expires_at
+              Sort Method: quicksort  Memory: 31kB
+              Buffers: shared hit=7795 read=900
+              Worker 0:  Sort Method: quicksort  Memory: 26kB
+              Worker 1:  Sort Method: quicksort  Memory: 26kB
+              ->  Parallel Seq Scan on url_mappings  (cost=0.00..12266.83 rows=95 width=32) (actual time=0.568..25.020 rows=46 loops=3)
+                    Filter: ((status = 'ACTIVE'::url_status) AND (expires_at <= now()))
+                    Rows Removed by Filter: 166621
+                    Buffers: shared hit=7721 read=900
+Planning Time: 0.078 ms
+Execution Time: 58.028 ms
+
+### Index sizes
+┌─────────┬────────────────────────────────────────┬──────────┐
+│ (index) │ index                                  │ size     │
+├─────────┼────────────────────────────────────────┼──────────┤
+│ 0       │ 'url_mappings_active_expires_at_idx'   │ '552 kB' │
+│ 1       │ 'url_mappings_owner_id_created_at_idx' │ '26 MB'  │
+│ 2       │ 'url_mappings_pkey'                    │ '25 MB'  │
+└─────────┴────────────────────────────────────────┴──────────┘
+
+### Cost of inserting 50000 rows into a 500000-row table (3 runs)
+Primary key only: 483 / 475 / 449 ms; WAL bytes per row 287 / 287 / 287
++ owner index: 622 / 593 / 810 ms; WAL bytes per row 370 / 370 / 370
++ partial expiry index: 660 / 697 / 448 ms; WAL bytes per row 298 / 298 / 298
++ full expiry index (for comparison): 524 / 486 / 534 ms; WAL bytes per row 356 / 356 / 356
+Both real indexes: 670 / 864 / 848 ms; WAL bytes per row 380 / 380 / 380

@@ -1,0 +1,130 @@
+// Constraints Prisma cannot express (CHECKs, byte-order collation, the seeded
+// platform domain) live in the migration SQL. See docs/database-design.md.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+  previewFeatures     = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UrlStatus {
+  ACTIVE
+  DISABLED
+  EXPIRED
+  DELETED
+
+  @@map("url_status")
+}
+
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  /// Stored lowercase; enforced by a CHECK constraint.
+  email        String   @unique @db.VarChar(320)
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  customDomains   CustomDomain[]
+  urlMappings     UrlMapping[]
+  idempotencyKeys IdempotencyKey[]
+
+  @@map("users")
+}
+
+/// ownerId is null only for Shortly's own platform domain.
+model CustomDomain {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  ownerId    String?   @map("owner_id") @db.Uuid
+  hostname   String    @unique @db.VarChar(253)
+  verifiedAt DateTime? @map("verified_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  owner       User?        @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  urlMappings UrlMapping[]
+
+  @@index([ownerId], map: "custom_domains_owner_id_idx")
+  @@map("custom_domains")
+}
+
+model UrlMapping {
+  domainId       String    @map("domain_id") @db.Uuid
+  shortCode      String    @map("short_code") @db.VarChar(32)
+  destinationUrl String    @map("destination_url")
+  ownerId        String    @map("owner_id") @db.Uuid
+  status         UrlStatus @default(ACTIVE)
+  /// HTTP status sent to visitors: 301, 302, 307 or 308.
+  redirectStatus Int       @default(302) @map("redirect_status") @db.SmallInt
+  /// Incremented on every update; used for optimistic locking.
+  version        Int       @default(1)
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  domain    CustomDomain   @relation(fields: [domainId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  owner     User           @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  analytics UrlAnalytics[]
+
+  @@id([domainId, shortCode])
+  @@index([ownerId, createdAt(sort: Desc)], map: "url_mappings_owner_id_created_at_idx")
+  @@index([expiresAt], map: "url_mappings_active_expires_at_idx", where: raw("(status = 'ACTIVE'::url_status) AND (expires_at IS NOT NULL)"))
+  @@map("url_mappings")
+}
+
+/// Append-only raw events. Deliberately has no foreign key to UrlMapping.
+model ClickEvent {
+  /// Created by the producer, so a redelivered event is rejected as a duplicate.
+  id          String   @id @db.Uuid
+  domainId    String   @map("domain_id") @db.Uuid
+  shortCode   String   @map("short_code") @db.VarChar(32)
+  occurredAt  DateTime @map("occurred_at") @db.Timestamptz(3)
+  countryCode String?  @map("country_code") @db.Char(2)
+  referrer    String?  @map("referrer") @db.VarChar(253)
+  userAgent   String?  @map("user_agent") @db.VarChar(512)
+
+  @@map("click_events")
+}
+
+/// One row per URL per UTC day.
+model UrlAnalytics {
+  domainId   String   @map("domain_id") @db.Uuid
+  shortCode  String   @map("short_code") @db.VarChar(32)
+  date       DateTime @db.Date
+  clickCount BigInt   @default(0) @map("click_count")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  urlMapping UrlMapping @relation(fields: [domainId, shortCode], references: [domainId, shortCode], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([domainId, shortCode, date])
+  @@map("url_analytics")
+}
+
+model IdempotencyKey {
+  ownerId        String   @map("owner_id") @db.Uuid
+  key            String   @db.VarChar(255)
+  /// SHA-256 of the request, to detect a key reused with a different body.
+  requestHash    Bytes    @map("request_hash")
+  responseStatus Int?     @map("response_status") @db.SmallInt
+  responseBody   Json?    @map("response_body")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(3)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([ownerId, key])
+  @@map("idempotency_keys")
+}
+
+/// Counter behind LeasedRangeIdGenerator. nextId only ever increases.
+model IdRangeCounter {
+  name   String @id @db.VarChar(64)
+  nextId BigInt @default(0) @map("next_id")
+
+  @@map("id_range_counters")
+}

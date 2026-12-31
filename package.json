@@ -1,0 +1,29 @@
+{
+  "name": "shortly",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "app/server"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "db:generate": "npm run generate -w @shortly/database",
+    "db:migrate": "npm run migrate:deploy -w @shortly/database",
+    "db:seed": "npm run seed -w @shortly/database",
+    "db:explain": "npm run explain -w @shortly/database",
+    "typecheck": "npm run typecheck --workspaces",
+    "build": "npm run build -w @shortly/database && npm run build -w @shortly/server",
+    "test": "jest"
+  },
+  "devDependencies": {
+    "@types/jest": "30.0.0",
+    "@types/node": "22.20.8",
+    "embedded-postgres": "17.12.0-beta.19",
+    "jest": "30.5.2",
+    "ts-jest": "29.4.16",
+    "tsx": "4.23.18",
+    "typescript": "5.9.3"
+  }
+}
