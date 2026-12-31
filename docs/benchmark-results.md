@@ -1,6 +1,6 @@
 # Benchmark Results
 
-The first load test compares redirects with and without Redis on one laptop. On normal traffic Redis roughly doubled throughput. For a single very popular link it did not help. Nothing has been measured on Neon.
+On one laptop, Redis made normal redirect traffic 1.7 to 2.1 times faster with 50 or more simultaneous users, and removed over 99% of database queries. It did not raise throughput for a single very popular link or for creating links. Nothing has been measured on Neon.
 
 ## Rules
 
@@ -22,10 +22,82 @@ The first load test compares redirects with and without Redis on one laptop. On 
 | BENCH-004 | Increasing concurrency | Where does latency start rising sharply? | F7, F8 | Partly: 10, 50 and 200 users |
 | BENCH-005 | Redis stopped during load | Does the service degrade safely? | F14 | Not run |
 | BENCH-006 | Plain vs hash-partitioned table | Does partitioning help our queries? | F13 | Not run |
+| BENCH-007 | Mostly reads, a few writes | Does the cache help mixed traffic? | F8 | Done locally |
+| BENCH-008 | Creating links | How fast are writes? | F3 | Done locally |
+| BENCH-009 | Click worker | How fast are waiting clicks stored? | F10 | One measurement |
 
-## Summary
+## Current results: five load tests
 
-Each metric is the median of three runs, all on 2026-12-31. Times are in milliseconds. No request failed.
+Each metric is the median of three runs on 2026-12-31. Times are in milliseconds. No request failed.
+
+| Test | VUs | Setup | RPS (lowest-highest) | p50 | p95 | p99 | Database queries per 1,000 requests | Redis hits |
+|---|---|---|---|---|---|---|---|---|
+| Redirects | 10 | PostgreSQL only | 1,822 (806-1,847) | 4.94 | 8.48 | 13.39 | 983 | - |
+| Redirects | 10 | With Redis | 1,575 (1,366-2,923) | 5.05 | 11.85 | 16.23 | 44 | 94-99% |
+| Redirects | 50 | PostgreSQL only | 1,551 (962-1,807) | 30.81 | 49.89 | 64.37 | 938 | - |
+| Redirects | 50 | With Redis | 3,160 (1,824-3,173) | 14.87 | 20.60 | 27.90 | 4 | 96-99% |
+| Concurrent | 200 | PostgreSQL only | 1,595 (928-1,826) | 128.86 | 163.70 | 185.14 | 846 | - |
+| Concurrent | 200 | With Redis | 2,851 (1,784-3,085) | 66.57 | 98.97 | 122.94 | 4 | 96-99% |
+| Hot link | 50 | PostgreSQL only | 3,158 (1,811-3,250) | 14.64 | 23.38 | 28.45 | 115 | - |
+| Hot link | 50 | With Redis | 2,973 (2,290-3,039) | 15.82 | 22.72 | 30.39 | 16 | 96-97% |
+| Read-heavy | 50 | PostgreSQL only | 1,623 (605-1,639) | 29.93 | 45.54 | 54.24 | 931 | - |
+| Read-heavy | 50 | With Redis | 2,424 (2,355-2,470) | 19.19 | 33.13 | 44.29 | 40 | 98-99% |
+| Create links | 20 | PostgreSQL only | 622 (534-658) | 30.50 | 41.94 | 56.59 | 1,000 | - |
+| Create links | 20 | With Redis | 615 (599-644) | 31.59 | 39.19 | 48.77 | 1,000 | - |
+
+- **Redirects and Concurrent:** visits go to 5,000 links, and some are much more popular than others.
+- **Hot link:** one link gets 90% of visits.
+- **Read-heavy:** 95% redirects, 4% link details, 1% new links.
+- **Create links:** every request creates a link.
+
+**The runs were uneven.** Run 1 was slower than runs 2 and 3 in most scenarios, and we do not know why. The two setups were measured one after the other in each run, so this table compares them within the same run:
+
+| Test | Redis throughput compared with PostgreSQL only: run 1 / 2 / 3 | Conclusion |
+|---|---|---|
+| Redirects, 10 VUs | 1.95 / 0.75 / 1.58 | Inconclusive. In run 2, other programs used 33% of the CPU just before the Redis test |
+| Redirects, 50 VUs | 1.90 / 2.05 / 1.75 | Faster with Redis |
+| Concurrent, 200 VUs | 1.92 / 1.79 / 1.69 | Faster with Redis |
+| Hot link, 50 VUs | 1.26 / 0.94 / 0.94 | No clear gain |
+| Read-heavy, 50 VUs | 3.89 / 1.49 / 1.51 | Faster with Redis. Run 1 is an outlier |
+| Create links, 20 VUs | 1.15 / 0.98 / 0.96 | No clear difference, as expected: the cache is not used for writes |
+
+**What we can say**
+- With 50 or 200 users on normal traffic, Redis raised throughput 1.7 to 2.1 times and removed over 99% of database queries.
+- For one hot link, Redis did not raise throughput. The API already lets simultaneous requests for one link share a database read.
+- The drop in database queries is the most reliable result. It appeared in every redirect run, including the noisy ones.
+
+### Click worker
+
+The worker stored 100,000 waiting click events in 5.22 s, about 19,200 per second. This is a single measurement. In the noisy earlier attempt the same test took 17.16 s (about 5,800 per second), so treat it as a rough range.
+
+### Setup
+
+- **Laptop:** Intel i5-1135G7 (8 logical CPUs), 8 GB RAM, Windows 11. k6, one API process, PostgreSQL and Redis shared it. About 1 GB of memory was free before the test.
+- **Versions:** k6 2.4.0, PostgreSQL 18.7, Memurai (Redis-compatible 8.2.13), Node 22.16.0
+- **Data:** 100,000 links, connection pool of 10
+- **Timing:** 10 s warm-up, then 15 s measured. The order of the two setups alternated between runs.
+- **"PostgreSQL only"** means the link cache was off. Redis still received click events and counted rate limits, and request sharing was active in both setups.
+- **The click worker was off** during the load tests.
+- **Create links** adds rows, so the table grew during the test.
+- **Code:** uncommitted work on top of `c94d16a`
+- **Command:** `npm run build:server && npm run bench -- <path to k6>`
+- **Raw output:** [2026-12-31-load-tests.json](evidence/2026-12-31-load-tests.json)
+
+### An earlier attempt was repeated
+
+The first attempt varied too much to use. For example, redirects with 10 users and no cache ranged from 687 to 1,807 RPS. We added a CPU measurement before each scenario and ran everything again. The first attempt is kept in [2026-12-31-load-tests-disturbed.json](evidence/2026-12-31-load-tests-disturbed.json). It points the same way at 50 and 200 users: faster with Redis.
+
+### What these results do not show
+
+- Production capacity, because all programs competed for one CPU.
+- Results on Neon, where each database query also crosses a network.
+- The cause of the throughput limit. CPU use during the tests was not recorded.
+
+## Older results: redirects before click events
+
+These tests ran earlier on the same day, before redirects published click events. Do not compare them directly with the table above.
+
+Each metric is the median of three runs. Times are in milliseconds. No request failed.
 
 | Traffic | VUs | Setup | RPS (lowest-highest) | p50 | p95 | p99 | Database reads per 1,000 requests | Redis hits |
 |---|---|---|---|---|---|---|---|---|
@@ -44,7 +116,7 @@ Each metric is the median of three runs, all on 2026-12-31. Times are in millise
 - **Wide:** the same pattern over all 100,000 links.
 - **Hot link:** one link gets 90% of visits.
 
-## BENCH-001 to BENCH-004: Redirects with and without Redis
+### Details of the older test
 
 **Date and commit:** 2026-12-31, uncommitted work on top of `783d1e6`
 **Question:** How much does Redis help, and when does it not?

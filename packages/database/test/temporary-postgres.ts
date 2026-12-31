@@ -10,7 +10,7 @@ export interface TemporaryPostgres {
 }
 
 /** Starts a real, throwaway PostgreSQL server that listens on localhost. */
-export async function startTemporaryPostgres(): Promise<TemporaryPostgres> {
+export async function startTemporaryPostgres(settings: string[] = []): Promise<TemporaryPostgres> {
   const { default: EmbeddedPostgres } = await import("embedded-postgres");
   const port = await freePort();
   const databaseDir = await mkdtemp(path.join(tmpdir(), "shortly-pg-"));
@@ -21,7 +21,7 @@ export async function startTemporaryPostgres(): Promise<TemporaryPostgres> {
     password: "postgres",
     persistent: false,
     initdbFlags: ["--encoding=UTF8", "--locale=C"],
-    postgresFlags: ["-c", "listen_addresses=localhost"],
+    postgresFlags: ["listen_addresses=localhost", ...settings].flatMap((setting) => ["-c", setting]),
     onLog: () => undefined,
   });
   await server.initialise();

@@ -1,6 +1,6 @@
 # Redis Caching for Redirects
 
-Code: [app/server/src/modules/url-cache](../app/server/src/modules/url-cache). Tests: [url-cache.test.ts](../app/server/test/url-cache.test.ts).
+Code: [server/src/modules/url-cache](../server/src/modules/url-cache). Tests: [url-cache.test.ts](../server/test/url-cache.test.ts).
 
 | Part | Responsibility |
 |---|---|
@@ -28,6 +28,7 @@ find(key) -> Redis hit  -> return
 | `CACHE_NEGATIVE_TTL_SECONDS` | 30 |
 | `REDIS_TIMEOUT_MS` | 100 |
 | `REDIS_URL` | Not set: redirects use PostgreSQL only |
+| `URL_CACHE_ENABLED` | `true`. `false` turns off only this cache |
 
 Each TTL is shortened by a random 0 to 10%, so links cached together do not all expire together.
 
@@ -53,7 +54,7 @@ Creating a link does the same with version 1. This stops a late "missing" result
 | Connected but not answering | One timeout (100 ms), then PostgreSQL |
 | Corrupt entry | Treated as a miss |
 
-`/health/ready` does not check Redis, because the service works without it.
+`/ready` does not check Redis, because the service works without it.
 
 ## Consistency: what is guaranteed
 
@@ -76,15 +77,16 @@ PostgreSQL is the source of truth. The cache is **eventually consistent**.
 - **Coalescing works per process.** Ten servers can send ten reads for the same link, not one.
 - **A slow Redis adds up to 100 ms to every redirect.** There is no circuit breaker yet.
 - **When Redis fails, all traffic reaches PostgreSQL.** The connection pool limits it, but nothing sheds load yet.
-- **Random codes fill the cache.** Someone requesting many unknown codes creates many short-lived entries. Rate limiting (F9) should address this.
+- **Random codes fill the cache.** Someone requesting many unknown codes creates many short-lived entries. API calls have rate limits, but public redirects do not. That limit belongs in front of the application, for example in a CDN.
 - **Redis memory:** configure a maximum and an eviction policy in production. Losing entries is safe.
 
 ## Is Redis worth it here?
 
 On a laptop, with everything running locally:
 
-- **Normal traffic:** about twice the throughput, and about 97% fewer database reads.
-- **Visits spread over 100,000 links:** 1.6 times the throughput, because only 45% of requests hit the cache.
-- **One very popular link:** no throughput gain. Requests that arrive together already share one database read.
+- **Normal traffic, 50 or 200 users:** 1.7 to 2.1 times the throughput, and over 99% fewer database queries.
+- **Normal traffic, 10 users:** inconclusive. The three runs disagreed.
+- **One very popular link:** no clear throughput gain. Requests that arrive together already share one database read.
+- **Visits spread over 100,000 links** (older test): 1.6 times the throughput, because only 45% of requests hit the cache.
 
 These numbers do not predict results on Neon. Details: [benchmark-results.md](benchmark-results.md).

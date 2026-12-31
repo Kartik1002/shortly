@@ -21,19 +21,23 @@ Only describe a decision as something you *did* in an interview once it is **Imp
 | DEC-002 | Primary key of links: `short_code` alone | Replaced before any code was written | F1 | Superseded by DEC-014 |
 | DEC-003 | Local environment | Tests and benchmarks start temporary PostgreSQL 18 and Redis-compatible servers without Docker | F0 | Implemented |
 | DEC-004 | Data access | Prisma for CRUD and conflict-safe inserts; parameterized raw SQL for keyset pagination, expiry and ID leases | F1 | Implemented |
-| DEC-005 | Session model | 15-minute JWT access token plus rotating refresh token, stored hashed | F2 | Token verification implemented; login proposed |
-| DEC-006 | Idempotent creation | `Idempotency-Key` header, PK `(owner_id, key)`, same transaction as the URL insert | F4 | Proposed |
+| DEC-005 | Session model | 15-minute JWT access token plus rotating refresh token, stored hashed | F2 | Implemented and tested locally, not deployed |
+| DEC-006 | Idempotent creation | `Idempotency-Key` header, PK `(owner_id, key)`, same transaction as the URL insert | F4 | Implemented and tested locally, not deployed |
 | DEC-007 | Redirect status | `302` by default, `307` optional, with `Cache-Control: no-store` | F5 | Implemented |
 | DEC-008 | Pagination | Keyset cursor on `(created_at, domain_id, short_code)` | F6 | Implemented |
 | DEC-009 | Caching strategy | Cache-aside, TTL with jitter, negative caching, per-process coalescing | F8 | Implemented |
-| DEC-010 | Rate limiting | Token bucket in Redis, atomic through Lua; per-route failure policy | F9 | Proposed |
-| DEC-011 | Click pipeline | Redis Streams, separate worker process, batch writes | F10 | Proposed |
+| DEC-010 | Rate limiting | Token bucket in Redis, atomic through Lua; per-route failure policy | F9 | Implemented and tested locally, not deployed |
+| DEC-011 | Click pipeline | Redis Streams, separate worker process, batch writes | F10 | Implemented and tested locally, not deployed |
 | DEC-012 | Reliable cache invalidation | Transactional outbox for URL changes (not for clicks) | F11 | Proposed |
 | DEC-013 | Partitioning | Measured experiment with hash partitions and virtual buckets, not a production default | F13 | Proposed |
 | DEC-014 | Primary key of links | `(domain_id, short_code)` | F1 | Implemented |
 | DEC-015 | Click events | No foreign key and no secondary index | F1 | Implemented |
 | DEC-016 | Second generator | Leased ID ranges scrambled with FF1 | F3 | Prototype |
 | DEC-017 | Cache invalidation | Versioned marker instead of `DEL` | F8 | Implemented |
+| DEC-019 | Password hashing | scrypt from Node.js, N=2^15, r=8, p=3 | F2 | Implemented and tested locally, not deployed |
+| DEC-020 | Browser to API | Next.js forwards `/api/*` to Express; no direct cross-site calls | F15 | Implemented and tested locally, not deployed |
+| DEC-021 | Hosting of API and worker | Render for API, worker and Redis | F16 | Prepared, not deployed |
+| DEC-022 | Scale Lab | Separate package that runs in the browser | F13 | Implemented and tested locally, not deployed |
 | DEC-018 | Express on Neon Functions | Loopback adapter around the normal Express app | F16 | Deployed 2026-12-31, without Redis |
 
 Full entries are added when a feature is designed.
@@ -79,8 +83,8 @@ Seven random base62 characters from a cryptographically secure generator. Postgr
 These are calculated values, not measurements.
 
 **Implementation:**
-- Generator: [secure-random-generator.ts](../app/server/src/modules/short-code/secure-random-generator.ts)
-- Retry: [insert-with-unique-code.ts](../app/server/src/modules/short-code/insert-with-unique-code.ts)
+- Generator: [secure-random-generator.ts](../server/src/modules/short-code/secure-random-generator.ts)
+- Retry: [insert-with-unique-code.ts](../server/src/modules/short-code/insert-with-unique-code.ts)
 - Insert: `insertIfAbsent` in [prisma-url-mapping-repository.ts](../packages/database/src/repositories/prisma-url-mapping-repository.ts)
 
 Prisma's `skipDuplicates` produces `INSERT ... ON CONFLICT DO NOTHING RETURNING ...`. No returned row means the code was taken.
@@ -195,7 +199,7 @@ A foreign key makes each insert look up and lock the parent link. Reports read d
 `ClickEvent` in [schema.prisma](../packages/database/prisma/schema.prisma). The producer creates the ID, so a repeated delivery is rejected as a duplicate.
 
 **Trade-offs:**
-A click may refer to a missing link, and ad hoc queries on raw clicks will scan the table.
+Because daily totals do have a foreign key, a click on a missing link fails in the worker and becomes a dead letter. Ad hoc queries on raw clicks will scan the table.
 
 **Scalability implications:**
 Inserts stay cheap. Deleting old clicks row by row will become slow.
@@ -240,7 +244,7 @@ Lease blocks from a database counter and scramble IDs with FF1, a NIST-specified
 Leasing removes most database calls. FF1 hides ID order without inventing cryptography.
 
 **Implementation:**
-[leased-range-id-generator.ts](../app/server/src/modules/short-code/leased-range-id-generator.ts) and [prisma-id-range-store.ts](../packages/database/src/repositories/prisma-id-range-store.ts). Details and limitations are in [short-code-generation.md](short-code-generation.md).
+[leased-range-id-generator.ts](../server/src/modules/short-code/leased-range-id-generator.ts) and [prisma-id-range-store.ts](../packages/database/src/repositories/prisma-id-range-store.ts). Details and limitations are in [short-code-generation.md](short-code-generation.md).
 
 **Trade-offs:**
 Adds a counter and a secret key. Crashes waste IDs. The unique constraint and retry are still needed.
@@ -294,7 +298,7 @@ Cache-aside in Redis, with a TTL, negative caching and request coalescing.
 Redis stays optional. If it fails, the same code path reads PostgreSQL.
 
 **Implementation:**
-[url-cache](../app/server/src/modules/url-cache). Details in [caching.md](caching.md).
+[url-cache](../server/src/modules/url-cache). Details in [caching.md](caching.md).
 
 **Trade-offs:**
 Redirects are eventually consistent, and there is one more system to run.
@@ -342,7 +346,7 @@ Replace the entry with `<version>|stale` for 30 seconds, and refuse older writes
 The marker keeps the version, so old writes can be recognized. A second delayed delete depends on guessing the delay.
 
 **Implementation:**
-`SET_UNLESS_OLDER` in [redis-url-cache.ts](../app/server/src/modules/url-cache/redis-url-cache.ts). When we replaced the marker with `DEL` as an experiment, the test for late writes failed as expected.
+`SET_UNLESS_OLDER` in [redis-url-cache.ts](../server/src/modules/url-cache/redis-url-cache.ts). When we replaced the marker with `DEL` as an experiment, the test for late writes failed as expected.
 
 **Trade-offs:**
 A read slower than 30 seconds can still store an old value. A lost invalidation is not retried.
@@ -395,7 +399,7 @@ Loopback adapter, used only by the Neon entry point.
 The application stays unchanged, and the adapter is easy to delete.
 
 **Implementation:**
-[fetch-adapter.ts](../app/server/src/shared/fetch-adapter.ts), [api.mts](../app/server/neon/api.mts), [neon.ts](../neon.ts)
+[fetch-adapter.ts](../server/src/shared/fetch-adapter.ts), [api.mts](../server/neon/api.mts), [neon.ts](../neon.ts)
 
 **Trade-offs:**
 Request bodies are read into memory. That is fine for a 16 KB limit, not for uploads. Neon offers no Redis, so it needs an external one or runs without a cache.
@@ -418,6 +422,434 @@ How did you run Express on a platform that doesn't support it directly?
 
 **My understanding:**
 It is a plug adapter: neither the wall socket nor the device changes.
+
+---
+
+### Decision ID: DEC-005
+
+**Status:** Implemented and tested locally, not deployed
+
+**Feature:** Login sessions
+
+**Problem:**
+A signed token cannot be taken back. A long life is dangerous if it is stolen; a short life logs people out all the time.
+
+**Context:**
+The website is a browser app, and every API request must be authorized quickly.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Short access token + rotating refresh token | Fast checks, real logout, detects stolen tokens | More moving parts |
+| Session ID checked in the database | Simple, instant logout | A database read for every request |
+| One JWT for several days | Least code | Logout cannot stop a stolen token |
+
+**Decision made:**
+A 15-minute JWT in browser memory, and a 30-day refresh token in an `HttpOnly`, `SameSite=Strict` cookie. Each refresh token works once.
+
+**Reason for selection:**
+Requests need no database read, and a session can still be ended. We store one row per login with the hash of its **current** token. The token contains the session ID, so any older token is recognized as reused.
+
+**Implementation:**
+[auth.service.ts](../server/src/modules/auth/auth.service.ts), [prisma-user-repositories.ts](../packages/database/src/repositories/prisma-user-repositories.ts), table `sessions`. Rotation is one `UPDATE ... WHERE token_hash = $old`, so only one of two parallel requests can win.
+
+**Trade-offs:**
+After logout, an access token still works for up to 15 minutes. Two tabs can send the same token at once, so within 10 seconds of a rotation we answer 409 instead of ending the session. A thief gets nothing in that window either. If the answer to a refresh is lost, the person must log in again.
+
+**Scalability implications:**
+One small write per user every 15 minutes, and none for normal requests.
+
+**Alternative at larger scale:**
+Asymmetric keys, so other services can verify tokens without knowing the signing secret.
+
+**Interview question:**
+How do you log a user out when JWTs are stateless?
+
+**Interview answer:**
+"The access token lives for only 15 minutes. Behind it is a refresh token that I can revoke in the database. Each refresh token works once, so if an old one comes back, I know someone copied it and I end the session."
+
+**Follow-up questions:**
+- Why is a fast hash fine for refresh tokens but not for passwords?
+- What can an attacker do with script access to the page?
+- Why `SameSite=Strict`?
+
+**My understanding:**
+The access token is a day ticket. The refresh token is a numbered coat check: once a number has been used, a second person showing it is suspicious.
+
+---
+
+### Decision ID: DEC-006
+
+**Status:** Implemented and tested locally, not deployed
+
+**Feature:** Idempotent creation
+
+**Problem:**
+A client sends a request, the connection breaks, and it does not know whether the link was created.
+
+**Context:**
+Retries can arrive while the first request is still running.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Key and link in one database transaction | Exactly one link, no extra system | Waiting duplicates hold a connection |
+| Key in Redis with `SETNX` | Fast | Redis and PostgreSQL can disagree after a crash |
+| Same URL returns the same link | No key needed | People may want two links to one page |
+
+**Decision made:**
+Optional `Idempotency-Key` header. The key, the link and the saved response commit together.
+
+**Reason for selection:**
+PostgreSQL already solves the hard part: a second insert of the same key waits until the first transaction ends.
+
+**Implementation:**
+[prisma-idempotency-store.ts](../packages/database/src/repositories/prisma-idempotency-store.ts). A hash of the request detects a key that is reused for something else (422).
+
+**Trade-offs:**
+Failed requests are not remembered, so an alias that was taken is checked again. Keys are valid for 24 hours.
+
+**Scalability implications:**
+One more row per creation, deleted by the hourly clean-up.
+
+**Alternative at larger scale:**
+Reject waiting duplicates at once with 409 instead of letting them hold a connection.
+
+**Interview question:**
+Twenty identical requests arrive together. How do you create only one link?
+
+**Interview answer:**
+"They all try to insert the same idempotency key. PostgreSQL lets one through, and the others wait on the unique index. When the first commits, they see the key exists and return its saved response. I tested it with 20 parallel requests."
+
+**Follow-up questions:**
+- What happens if the first request fails?
+- Which isolation level do you use?
+- Why hash the request?
+
+**My understanding:**
+It is like a cloakroom ticket: whoever comes back with the same number gets the same coat, not a second one.
+
+---
+
+### Decision ID: DEC-010
+
+**Status:** Implemented and tested locally, not deployed
+
+**Feature:** Rate limiting
+
+**Problem:**
+One caller must not use up the service or guess passwords.
+
+**Context:**
+Several API processes must share one limit, and Redis can fail.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Token bucket in Redis with Lua | Allows short bursts, exact, one round trip | Needs Redis |
+| Fixed window counter | Simplest | Up to twice the limit around the window edge |
+| In memory only | No dependency | Every process allows the full limit |
+
+**Decision made:**
+Token bucket in Redis. Limits by plan for users and by IP address for everyone else. Logins are also limited per account.
+
+**Reason for selection:**
+Reading and updating the bucket must be one step, or two requests could spend the same token. Redis runs a Lua script as one step.
+
+**Implementation:**
+[rate-limiter.ts](../server/src/modules/rate-limit/rate-limiter.ts), [rate-limit.ts](../server/src/middleware/rate-limit.ts)
+
+**Trade-offs:**
+When Redis fails we count per process: weaker limits, but no outage. Someone can use up the login limit of another person's account and delay their login for some minutes.
+
+**Scalability implications:**
+One Redis call per API request. Redirects are excluded to keep them fast.
+
+**Alternative at larger scale:**
+Limit by address at the CDN, before requests reach the application.
+
+**Interview question:**
+Should a rate limiter fail open or closed?
+
+**Interview answer:**
+"I chose something in between. If Redis is down, each server counts in its own memory. The limits are weaker but still exist, and customers don't notice the outage."
+
+**Follow-up questions:**
+- How does a token bucket differ from a fixed window?
+- How can clients fake their IP address?
+- Why limit logins per account as well?
+
+**My understanding:**
+Each caller has a jar that slowly fills with coins, and every request costs one.
+
+---
+
+### Decision ID: DEC-011
+
+**Status:** Implemented and tested locally, not deployed
+
+**Feature:** Click pipeline
+
+**Problem:**
+Count every click without making visitors wait, and without counting twice.
+
+**Context:**
+Clicks come in bursts, often for one link. Redis is already part of the system.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Redis Streams + worker | Tracks unfinished messages, no new system | Limited by Redis memory |
+| Update a counter during the redirect | Simple | Adds a write to every redirect; a row lock on hot links |
+| Redis Pub/Sub | Very simple | Messages are lost when nobody listens |
+| Kafka | Long storage, very high volume | Another system to run |
+
+**Decision made:**
+Redis Stream with a consumer group, a separate worker process, and batches of up to 500 events.
+
+**Reason for selection:**
+Streams remember what was delivered but not finished, which is exactly what retries need.
+
+**Implementation:**
+[click-worker.ts](../server/src/modules/clicks/click-worker.ts), [prisma-click-event-repository.ts](../packages/database/src/repositories/prisma-click-event-repository.ts). Details: [analytics.md](analytics.md).
+
+**Trade-offs:**
+Clicks can be lost before Redis has them, because the redirect does not wait. After that, every event is processed at least once and counted once.
+
+**Scalability implications:**
+Several workers can share the stream. The limit is then how fast PostgreSQL accepts batches.
+
+**Alternative at larger scale:**
+Kafka with an analytical database.
+
+**Interview question:**
+What does at-least-once mean, and how do you avoid counting twice?
+
+**Interview answer:**
+"The queue may deliver a click again, for example after a crash. Every click has an ID. I insert it with ON CONFLICT DO NOTHING and add only newly inserted rows to the totals, in the same SQL statement. A repeated click changes nothing."
+
+**Follow-up questions:**
+- Why not exactly-once delivery?
+- What is a dead-letter queue for?
+- Why does a database outage not fill it?
+
+**My understanding:**
+The postman may ring twice, but I tick off each letter's number in a book, so I never count it again.
+
+---
+
+### Decision ID: DEC-019
+
+**Status:** Implemented and tested locally, not deployed
+
+**Feature:** Password hashing
+
+**Problem:**
+If the database leaks, passwords must be expensive to guess.
+
+**Context:**
+One of our hosts, Neon Functions, bundles code into a single file, which makes native packages difficult.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| scrypt, built into Node | No package, uses a lot of memory by design | Slightly behind Argon2id in recommendations |
+| Argon2id | First recommendation of OWASP | Needs a native package on Node 22 |
+| bcrypt | Well known | Uses little memory; ignores input after 72 bytes |
+
+**Decision made:**
+scrypt with N=2^15, r=8, p=3 and a random salt per password.
+
+**Reason for selection:**
+It is one of OWASP's recommended settings and needs 32 MB per attempt.
+
+**Implementation:**
+[password.ts](../server/src/modules/auth/password.ts). The settings are stored with each hash, so they can be raised later. For unknown emails the same work is done, so response times do not reveal accounts.
+
+**Trade-offs:**
+Each login uses noticeable CPU and memory. Registration still reveals that an email is taken; avoiding this needs email verification.
+
+**Scalability implications:**
+Many logins at once compete for Node's 4 background threads.
+
+**Alternative at larger scale:**
+A separate login service or an identity provider.
+
+**Interview question:**
+Why not SHA-256 for passwords?
+
+**Interview answer:**
+"SHA-256 is made to be fast, so an attacker can try billions of guesses. Scrypt is slow and needs memory on purpose. For my refresh tokens I do use SHA-256, because they are 256 random bits and cannot be guessed."
+
+**Follow-up questions:**
+- What does a salt prevent?
+- How would you raise the cost for existing users?
+
+**My understanding:**
+A password hash should be a heavy door: fine to open once, exhausting to open a billion times.
+
+---
+
+### Decision ID: DEC-020
+
+**Status:** Implemented and tested locally, not deployed
+
+**Feature:** Website
+
+**Problem:**
+The website and the API live on different domains, but the login cookie must be safe and must work.
+
+**Context:**
+Browsers increasingly block cookies from other sites. `vercel.app` and `onrender.com` are different sites.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Next.js forwards `/api/*` | First-party cookie, no CORS | One more hop; hides visitors' addresses from the API |
+| Browser calls the API directly | Shortest path | Cookie is blocked unless both share a domain |
+| Tokens in localStorage | No cookie | Any injected script can steal them |
+
+**Decision made:**
+The website forwards `/api/*` unchanged. It contains no business logic.
+
+**Reason for selection:**
+It works on free subdomains today. CORS is configured as well, for clients that call the API directly.
+
+**Implementation:**
+[next.config.ts](../client/next.config.ts), [api.ts](../client/lib/api.ts)
+
+**Trade-offs:**
+Limits by IP address become less exact behind two proxies. See [deployment.md](deployment.md).
+
+**Scalability implications:**
+API traffic from the website also passes through Vercel. Redirects do not.
+
+**Alternative at larger scale:**
+One custom domain with `app.` and `api.` subdomains and direct calls.
+
+**Interview question:**
+Why does your frontend proxy API calls?
+
+**Interview answer:**
+"My refresh token is in a cookie, and browsers block cookies from other sites. By forwarding API calls through the website, the browser sees a single site. The cookie works and I can keep it strict."
+
+**Follow-up questions:**
+- What is the difference between same-site and same-origin?
+- When would you call the API directly?
+
+**My understanding:**
+The website is a receptionist who passes letters on without opening them.
+
+---
+
+### Decision ID: DEC-021
+
+**Status:** Prepared, not deployed
+
+**Feature:** Hosting
+
+**Problem:**
+The worker must run all the time, and the API needs Redis nearby.
+
+**Context:**
+The first deployment was on Neon Functions, which has neither.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Render | API, worker and Redis on one private network, described in one file | Paid plans for all three |
+| Neon Functions | Next to the database, scales to zero | No Redis, no permanent worker, no reliable client address |
+| Virtual server | Cheapest, full control | We maintain everything |
+
+**Decision made:**
+Render for the API, worker and Redis, in Singapore, close to the Neon database.
+
+**Reason for selection:**
+It fits the architecture without extra tools.
+
+**Implementation:**
+[render.yaml](../render.yaml), [deployment.md](deployment.md)
+
+**Trade-offs:**
+The configuration follows Render's documentation but has not been tried on Render.
+
+**Scalability implications:**
+API and worker can grow separately.
+
+**Alternative at larger scale:**
+Containers on a platform with autoscaling.
+
+**Interview question:**
+Why did you move away from serverless functions?
+
+**Interview answer:**
+"My click worker has to run all the time, and I need Redis for the cache and the queue. The function platform offered neither. So I prepared a move to a normal Node host."
+
+**Follow-up questions:**
+- When is serverless the better choice?
+
+**My understanding:**
+A taxi is great for single trips, but not for a bus line.
+
+---
+
+### Decision ID: DEC-022
+
+**Status:** Implemented and tested locally, not deployed
+
+**Feature:** Scale Lab
+
+**Problem:**
+Show how sharding behaves without pretending to run a huge database.
+
+**Context:**
+The simulation needs a lot of computing but no secrets and no stored data.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Pure functions in the browser | No server load, reacts at once, cannot affect real links | Limited to the visitor's computer |
+| Simulation on the API | Same rule as other features | Anyone could make the server compute |
+| Real sharded databases | Most realistic | Expensive and hard to repeat |
+
+**Decision made:**
+A separate package without dependencies, limited to 200,000 made-up records.
+
+**Reason for selection:**
+The website normally contains no logic of its own. This is a deliberate exception, because nothing here is business data.
+
+**Implementation:**
+[packages/scale-lab](../packages/scale-lab), [scale-lab.md](scale-lab.md)
+
+**Trade-offs:**
+It shows where data goes, not how fast anything is.
+
+**Scalability implications:**
+None for production, because the server does not use it.
+
+**Alternative at larger scale:**
+A real experiment with partitions in PostgreSQL (F13).
+
+**Interview question:**
+What happens when you go from four to five database servers?
+
+**Interview answer:**
+"With hash modulo server count, about 80 percent of the records have to move. If I put the hashes into fixed buckets and move whole buckets, only about 20 percent move, all to the new server. I built a simulator that shows this."
+
+**Follow-up questions:**
+- How do virtual buckets differ from a consistent-hash ring?
+- Why do more shards not fix a hot link?
+
+**My understanding:**
+If every book's shelf depends on the number of shelves, one new shelf reshuffles the library. If books are in boxes, I only carry some boxes.
 
 ---
 

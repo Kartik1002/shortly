@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "packages/*",
-    "app/server"
+    "server",
+    "client"
   ],
   "engines": {
     "node": ">=22.12"
@@ -14,14 +15,22 @@
     "db:seed": "npm run seed -w @shortly/database",
     "db:explain": "npm run explain -w @shortly/database",
     "typecheck": "npm run typecheck --workspaces",
-    "build": "npm run build -w @shortly/database && npm run build -w @shortly/server",
+    "build": "npm run build:server && npm run build -w @shortly/client",
     "test": "jest",
     "start": "npm run start -w @shortly/server",
     "dev": "npm run dev -w @shortly/server",
     "token": "npm run token -w @shortly/server --",
-    "bench": "npm run bench -w @shortly/server --"
+    "bench": "npm run bench -w @shortly/server --",
+    "build:server": "npm run build -w @shortly/database && npm run build -w @shortly/server",
+    "worker": "npm run worker -w @shortly/server",
+    "dev:worker": "npm run dev:worker -w @shortly/server",
+    "dev:client": "npm run dev -w @shortly/client",
+    "replay:dead": "npm run replay:dead -w @shortly/server",
+    "demo": "npm run build && tsx test/local-stack.ts",
+    "test:e2e": "npm run build && playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@types/jest": "30.0.0",
     "@types/node": "22.20.8",
     "embedded-postgres": "18.7.0-beta.19",

@@ -5,7 +5,7 @@ export default defineConfig({
   functions: {
     api: {
       name: "Shortly API",
-      source: "./app/server/neon/api.mts",
+      source: "./server/neon/api.mts",
       env: {
         JWT_SECRET: { value: process.env.JWT_SECRET, required: true },
         // Neon has no Redis. Without a URL, redirects read PostgreSQL.

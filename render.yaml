@@ -1,0 +1,67 @@
+# Render Blueprint: API, background worker and managed Redis (Key Value).
+# PostgreSQL is on Neon, the website on Vercel. Guide: docs/deployment.md
+services:
+  - type: web
+    name: shortly-api
+    runtime: node
+    region: singapore # Close to the Neon project (aws-ap-southeast-1).
+    plan: 0.5c-512mb
+    # Development packages are needed to compile. The start command does not use them.
+    buildCommand: npm ci --include=dev -w @shortly/database -w @shortly/server && npm run build:server
+    preDeployCommand: npm run db:migrate
+    startCommand: node server/dist/main.js
+    healthCheckPath: /ready
+    maxShutdownDelaySeconds: 30 # The server needs at most 10.
+    buildFilter: &serverFiles
+      paths: [server/**, packages/database/**, package.json, package-lock.json, tsconfig.base.json]
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL # Neon, host with "-pooler"
+        sync: false
+      - key: DATABASE_URL_UNPOOLED # Neon, host without "-pooler"; migrations only
+        sync: false
+      - key: DATABASE_POOL_MAX
+        value: "10"
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: shortly-redis, property: connectionString }
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PUBLIC_BASE_URL # For example https://sho.example
+        sync: false
+      - key: PLATFORM_HOSTNAMES # For example sho.example
+        sync: false
+      - key: TRUST_PROXY_HOPS # Check this after the first deploy, see the guide.
+        value: "1"
+
+  - type: worker
+    name: shortly-worker
+    runtime: node
+    region: singapore
+    plan: 0.5c-512mb
+    buildCommand: npm ci --include=dev -w @shortly/database -w @shortly/server && npm run build:server
+    startCommand: node server/dist/worker.js
+    maxShutdownDelaySeconds: 30
+    buildFilter: *serverFiles
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromService: { type: web, name: shortly-api, envVarKey: DATABASE_URL }
+      - key: JWT_SECRET # Unused here, but part of the shared configuration check.
+        fromService: { type: web, name: shortly-api, envVarKey: JWT_SECRET }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: shortly-redis, property: connectionString }
+
+  - type: keyvalue
+    name: shortly-redis
+    region: singapore
+    plan: 256mb # Paid plans keep data on disk, which protects waiting clicks.
+    ipAllowList: [] # Reachable only from this Render account's private network.
+    # Only keys with an expiry may be evicted. The click stream has none, so a
+    # full cache can never push out clicks.
+    maxmemoryPolicy: volatile-lru

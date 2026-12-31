@@ -3,7 +3,7 @@
 PostgreSQL schema for Shortly, managed by Prisma.
 
 - Schema: [schema.prisma](../packages/database/prisma/schema.prisma)
-- Migration: [migration.sql](../packages/database/prisma/migrations/20261231000000_init/migration.sql)
+- Migrations: [first version](../packages/database/prisma/migrations/20261231000000_init/migration.sql), [accounts and analytics](../packages/database/prisma/migrations/20261231120000_auth_and_analytics/migration.sql)
 - Raw evidence for every plan and cost below: [2026-12-31-query-plans.txt](evidence/2026-12-31-query-plans.txt)
 
 ## Entities and relationships
@@ -12,7 +12,8 @@ PostgreSQL schema for Shortly, managed by Prisma.
 User 1──* CustomDomain 1──* UrlMapping 1──* UrlAnalytics (one row per UTC day)
  │                              *   ┆
  ├──────────────────────────────┘   └┄┄* ClickEvent (logical link, no foreign key)
- └──* IdempotencyKey
+ ├──* IdempotencyKey
+ └──* Session                    UrlMapping 1──* ClickBreakdown
 ```
 
 | Entity | Purpose | Primary key |
@@ -22,9 +23,11 @@ User 1──* CustomDomain 1──* UrlMapping 1──* UrlAnalytics (one row pe
 | UrlMapping | Short code to destination | `(domain_id, short_code)` |
 | ClickEvent | One raw click, append-only | `id`, created by the producer |
 | UrlAnalytics | Clicks per link per day | `(domain_id, short_code, date)` |
+| ClickBreakdown | Clicks per link, day and device type or referrer | `(domain_id, short_code, date, dimension, value)` |
+| Session | One login on one device | `id` |
 | IdempotencyKey | Remembers the response to a create request | `(owner_id, key)` |
 
-A seventh table, `id_range_counters`, supports the leased-range generator. See [short-code-generation.md](short-code-generation.md).
+Another table, `id_range_counters`, supports the leased-range generator. See [short-code-generation.md](short-code-generation.md).
 
 **The platform domain.** A primary key column cannot be null, so links on Shortly's own hostname also need a domain row. The migration inserts one with a fixed ID and no owner. Its hostname, `shortly.localhost`, is only a label: the server recognizes its own hostnames through `PLATFORM_HOSTNAMES`.
 
@@ -47,6 +50,8 @@ The cost is a wider key (16-byte UUID plus the code), repeated in `url_analytics
 | Analytics by link and date | Primary key of `url_analytics` |
 | Overdue links | `(expires_at) WHERE status = 'ACTIVE' AND expires_at IS NOT NULL` |
 | Custom domains by owner | `(owner_id)` on `custom_domains` |
+| Sessions of one user (log out everywhere) | `(user_id)` on `sessions` |
+| Hourly clean-up of old sessions and idempotency keys | `(expires_at)` on both tables |
 | Login by email; domain by hostname | Unique indexes on those columns |
 
 ### Why each secondary index exists
@@ -66,7 +71,8 @@ The cost is a wider key (16-byte UUID plus the code), repeated in `url_analytics
 | `url_mappings (destination_url)` | No access pattern needs it |
 | `click_events (domain_id, short_code, occurred_at)` | Reports read daily totals; this would slow the most write-heavy table |
 | `url_analytics (date)` | No report spans all links by date yet |
-| `idempotency_keys (expires_at)` | Small, short-lived table; an occasional scan is enough. Revisit if it grows |
+
+A test, [engineering-audit.test.ts](../server/test/engineering-audit.test.ts), fails if a foreign key has no supporting index.
 
 ## Write overhead of each index
 

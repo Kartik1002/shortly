@@ -13,6 +13,14 @@ datasource db {
   provider = "postgresql"
 }
 
+/// Decides the API rate limit.
+enum UserPlan {
+  FREE
+  PRO
+
+  @@map("user_plan")
+}
+
 enum UrlStatus {
   ACTIVE
   DISABLED
@@ -27,14 +35,34 @@ model User {
   /// Stored lowercase; enforced by a CHECK constraint.
   email        String   @unique @db.VarChar(320)
   passwordHash String   @map("password_hash")
+  plan         UserPlan @default(FREE)
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   customDomains   CustomDomain[]
   urlMappings     UrlMapping[]
   idempotencyKeys IdempotencyKey[]
+  sessions        Session[]
 
   @@map("users")
+}
+
+/// One login on one device. Holds only the hash of the current refresh token,
+/// so any older token of the same session is recognised as reused.
+model Session {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash Bytes     @map("token_hash")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  rotatedAt DateTime  @default(now()) @map("rotated_at") @db.Timestamptz(3)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([userId], map: "sessions_user_id_idx")
+  @@index([expiresAt], map: "sessions_expires_at_idx")
+  @@map("sessions")
 }
 
 /// ownerId is null only for Shortly's own platform domain.
@@ -67,9 +95,10 @@ model UrlMapping {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  domain    CustomDomain   @relation(fields: [domainId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  owner     User           @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  analytics UrlAnalytics[]
+  domain     CustomDomain     @relation(fields: [domainId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  owner      User             @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  analytics  UrlAnalytics[]
+  breakdowns ClickBreakdown[]
 
   @@id([domainId, shortCode])
   @@index([ownerId, createdAt(sort: Desc)], map: "url_mappings_owner_id_created_at_idx")
@@ -85,8 +114,9 @@ model ClickEvent {
   shortCode   String   @map("short_code") @db.VarChar(32)
   occurredAt  DateTime @map("occurred_at") @db.Timestamptz(3)
   countryCode String?  @map("country_code") @db.Char(2)
+  /// Hostname only: full referrer URLs can contain private data.
   referrer    String?  @map("referrer") @db.VarChar(253)
-  userAgent   String?  @map("user_agent") @db.VarChar(512)
+  deviceType  String   @default("unknown") @map("device_type") @db.VarChar(16)
 
   @@map("click_events")
 }
@@ -105,6 +135,21 @@ model UrlAnalytics {
   @@map("url_analytics")
 }
 
+/// Daily clicks per device type and per referrer.
+model ClickBreakdown {
+  domainId   String   @map("domain_id") @db.Uuid
+  shortCode  String   @map("short_code") @db.VarChar(32)
+  date       DateTime @db.Date
+  dimension  String   @db.VarChar(16)
+  value      String   @db.VarChar(253)
+  clickCount BigInt   @default(0) @map("click_count")
+
+  urlMapping UrlMapping @relation(fields: [domainId, shortCode], references: [domainId, shortCode], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([domainId, shortCode, date, dimension, value])
+  @@map("click_breakdowns")
+}
+
 model IdempotencyKey {
   ownerId        String   @map("owner_id") @db.Uuid
   key            String   @db.VarChar(255)
@@ -118,6 +163,7 @@ model IdempotencyKey {
   owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   @@id([ownerId, key])
+  @@index([expiresAt], map: "idempotency_keys_expires_at_idx")
   @@map("idempotency_keys")
 }
 

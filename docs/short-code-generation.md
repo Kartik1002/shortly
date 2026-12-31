@@ -1,6 +1,6 @@
 # Short-Code Generation
 
-Code: [app/server/src/modules/short-code](../app/server/src/modules/short-code)
+Code: [server/src/modules/short-code](../server/src/modules/short-code)
 
 The module knows nothing about URLs, Express or Prisma. It has two separate parts:
 

@@ -1,6 +1,6 @@
-# URL API and Redirects
+# API and Redirects
 
-Code: [app/server/src/modules/urls](../app/server/src/modules/urls), [redirect](../app/server/src/modules/redirect). Tests: [urls.api.test.ts](../app/server/test/urls.api.test.ts).
+Code: [server/src/modules/urls](../server/src/modules/urls), [redirect](../server/src/modules/redirect). Tests: [urls.api.test.ts](../server/test/urls.api.test.ts).
 
 ## Endpoints
 
@@ -12,13 +12,60 @@ Code: [app/server/src/modules/urls](../app/server/src/modules/urls), [redirect](
 | `PATCH /api/v1/urls/:code` | 200 | 400, 403, 404, 409 version conflict or expired, 410 deleted |
 | `DELETE /api/v1/urls/:code` | 204, also when repeated | 403, 404 |
 | `GET /:code` | 302 or 307 | 404, 410 |
+| `GET /api/v1/urls/:code/analytics` | 200 | 400, 403, 404 |
+| `GET /api/v1/analytics` | 200 | 400 |
+| `GET /health` | 200 while the process runs | |
+| `GET /ready` | 200 | 503 without PostgreSQL or while shutting down |
 
-All `/api/v1` routes need `Authorization: Bearer <token>` and return 401 without a valid one. **Registration and login do not exist yet.** Until then, `npm run token -- you@example.com` creates a user and prints a one-hour token.
+Reports are described in [analytics.md](analytics.md). Everything under `/api/v1` except the account endpoints needs `Authorization: Bearer <token>`.
+
+### Accounts
+
+| Endpoint | Success | Main errors |
+|---|---|---|
+| `POST /api/v1/auth/register` | 201 | 400, 409 email taken |
+| `POST /api/v1/auth/login` | 200 | 401 |
+| `POST /api/v1/auth/refresh` | 200 | 401, 409 another tab was faster |
+| `POST /api/v1/auth/logout` | 204 | |
+| `POST /api/v1/auth/logout-all` | 204 | 401 |
+| `GET /api/v1/auth/me` | 200 | 401 |
+
+Register, login and refresh return an access token for 15 minutes and set the refresh token as an `HttpOnly` cookie. After logging out, an access token that was already issued still works until it expires.
+
+For scripts, `npm run -s token -- you@example.com` prints a 15-minute token and creates the account if needed.
+
+### Creating a link only once
+
+Send an `Idempotency-Key` header, such as a UUID. If the answer gets lost, repeat the request with the same key: you get the first link again, with `Idempotency-Replayed: true`. Keys last 24 hours. Using a key for a different request returns 422.
+
+### Rate limits
+
+| Caller | Default |
+|---|---|
+| Without a valid token | 60 requests per minute and IP address |
+| Free plan | 120 per minute |
+| Pro plan | 1,200 per minute |
+| Login and registration | 10 per minute and IP address |
+| Login | also 10 per 15 minutes and account |
+
+Over the limit you get 429 with `Retry-After`. Limits are shared through Redis. Without Redis each process counts for itself. Redirects have no limit in the application.
+
+There is no way to buy the Pro plan. It is a column in `users`, and a change takes up to 15 minutes to reach the token.
+
+### Errors
+
+```json
+{ "error": { "code": "ALIAS_TAKEN", "message": "This alias is already in use", "requestId": "3f0c…" } }
+```
+
+Quote the `requestId` (also in the `X-Request-Id` header) to find the matching log lines. Unexpected errors never contain internal details.
+
+### Example
 
 Links on a custom domain need `?domain=links.example.com`, because a code is only unique within its domain. Without it, the platform domain is used.
 
 ```bash
-TOKEN=$(npm run -s token -- you@example.com)
+TOKEN=$(npm run -s token -- you@example.com | tail -1)
 curl -X POST localhost:3000/api/v1/urls -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"destinationUrl":"https://example.com","alias":"my-sale","redirectStatus":307}'
@@ -43,7 +90,7 @@ curl -X POST localhost:3000/api/v1/urls -H "Authorization: Bearer $TOKEN" \
 
 ### Where are the transactions?
 
-Each change is one SQL statement, and PostgreSQL runs each statement as its own transaction. The `UPDATE` checks owner and version while it writes, so nothing can slip in between. An explicit transaction becomes necessary with idempotency keys (F4), where two tables must change together.
+Each change is one SQL statement, and PostgreSQL runs each statement as its own transaction. The `UPDATE` checks owner and version while it writes, so nothing can slip in between. Creating a link with an idempotency key uses an explicit transaction, because the key and the link must be saved together.
 
 ## The redirect path
 
@@ -56,7 +103,7 @@ GET /abc
  5. 302/307 + Location
 ```
 
-Nothing is recorded about the click. Analytics will be asynchronous (F10).
+After the response, the click goes to a Redis Stream without waiting. See [analytics.md](analytics.md).
 
 ### Why optimize it separately from the management API?
 

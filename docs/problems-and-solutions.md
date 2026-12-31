@@ -71,7 +71,7 @@ A scenario moves to Part 1 only if it really occurs or is reproduced in a test. 
 **Debugging process:** The database and Redis processes had already stopped, so teardown had finished. Running each test file alone showed that only `fetch-adapter` hung. `--detectOpenHandles` pointed to the line that starts the server.
 **Solutions considered:** Force Jest to exit (hides the cause); add a close function (nothing would call it in production); let the process exit despite the server.
 **Solution implemented:** `unref()` on the server, and on its idle connections, which still delayed the exit after the first fix.
-**Code changes:** [fetch-adapter.ts](../app/server/src/shared/fetch-adapter.ts)
+**Code changes:** [fetch-adapter.ts](../server/src/shared/fetch-adapter.ts)
 **Verification:** The full suite passes 93 of 93 and exits by itself without the warning.
 **Lessons learned:** Passing tests do not prove a clean shutdown. In production, the same mistake can delay a deployment.
 **Interview question:** Tell me about a resource leak you found.
@@ -96,7 +96,7 @@ A scenario moves to Part 1 only if it really occurs or is reproduced in a test. 
 **Debugging process:** We compared the ratio with PostgreSQL's own read counter. They could not both be right, so we looked for other commands that change the Redis counters.
 **Solutions considered:** Count hits in the application (adds code only for the benchmark); divide hits by the number of requests k6 sent.
 **Solution implemented:** Hits divided by requests. We deleted the first results file and ran everything again.
-**Code changes:** `redisHits` in [benchmark-redirect.ts](../app/server/scripts/benchmark-redirect.ts)
+**Code changes:** `redisHits` in [benchmark.ts](../server/scripts/benchmark.ts)
 **Verification:** In the new results, a 97% to 98% hit ratio matches 20 to 32 database reads per 1,000 requests.
 **Lessons learned:** Know exactly what a counter counts, and check it against a second source.
 **Interview question:** Tell me about a time your measurements were wrong.
@@ -132,6 +132,79 @@ A scenario moves to Part 1 only if it really occurs or is reproduced in a test. 
 - Result: The command now exits by itself and leaves nothing behind.
 **Possible follow-up questions:** What is an orphan process? Why can an open pipe keep a process alive?
 
+---
+
+### Problem ID: PROB-006
+
+**Date:** 2026-12-31
+**Origin:** Found by a test
+**Feature/module:** Error handling
+**Problem encountered:** When PostgreSQL was unreachable, some requests returned 500 instead of 503.
+**Expected behavior:** Every database outage returns 503, so clients know that a retry makes sense.
+**Actual behavior:** Listing links returned 500 `INTERNAL_ERROR`.
+**Root cause:** Prisma reports the same outage in different ways. Normal queries give `P1001`. Raw SQL queries give `P2010` and hide the reason in the metadata. A connection timeout is a plain error without any code. We checked only the first form.
+**Debugging process:** We caused the outage on purpose with a closed port and with a server that never answers, and printed the errors of each query type.
+**Solutions considered:** Return 503 for every unknown error (hides real bugs); recognize each form.
+**Solution implemented:** One function that recognizes all three forms.
+**Code changes:** [errors.ts](../packages/database/src/errors.ts)
+**Verification:** Tests `a database outage gives 503 without internal details` and `an exhausted connection pool gives 503, then recovers`.
+**Lessons learned:** Cause a failure before deciding how to handle it. Guessing what the error looks like is not enough.
+**Interview question:** Tell me about a bug in your error handling.
+**Interview answer using STAR:**
+- Situation: My API should return 503 when the database is down.
+- Task: A test with an unreachable database returned 500 for some requests.
+- Action: I produced the outage for each type of query and compared the errors. Raw SQL and timeouts looked different from normal queries. I put the check into one function that knows all of them.
+- Result: Every outage now returns 503 without internal details, and tests cover it.
+**Possible follow-up questions:** Why does the difference between 500 and 503 matter? Which requests are safe to retry?
+
+---
+
+### Problem ID: PROB-007
+
+**Date:** 2026-12-31
+**Origin:** Found by a test
+**Feature/module:** Browser tests
+**Problem encountered:** A browser test sometimes reported that a paused link still redirected.
+**Expected behavior:** After pausing, the link returns 404.
+**Actual behavior:** 302 in some runs, which looked like a cache bug.
+**Root cause:** The test was wrong. It waited for the text "Paused", ignoring upper and lower case. The neighbouring buttons "Pause" and "Delete" together read "PauseDelete", which contains "paused". So the test continued before the link was paused.
+**Debugging process:** 25 direct API checks showed no old redirect. We repeated the browser test and read its report, which named the matched element: the group of buttons.
+**Solutions considered:** Retry failed tests (hides the cause); match the exact text.
+**Solution implemented:** Exact matching.
+**Code changes:** [app.spec.ts](../test/e2e/app.spec.ts)
+**Verification:** 10 of 10 repeated runs passed.
+**Lessons learned:** Investigate a flaky test before retrying it. It could have been a real bug in the most important cache guarantee.
+**Interview question:** How do you deal with flaky tests?
+**Interview answer using STAR:**
+- Situation: One browser test sometimes failed and suggested that my cache returned old data.
+- Task: I had to find out whether the app or the test was wrong.
+- Action: I tested the API directly 25 times without a failure, then read which element the test had matched. It had matched two button labels next to each other.
+- Result: I fixed the selector and ran the test 10 times without a failure.
+**Possible follow-up questions:** Why are automatic retries risky? How would you detect flaky tests in CI?
+
+### Problem ID: PROB-008
+
+**Date:** 2026-12-31
+**Origin:** Found during development
+**Feature/module:** Load tests
+**Problem encountered:** Three runs of the same load test gave very different results.
+**Expected behavior:** Runs of one scenario are close together.
+**Actual behavior:** Redirects with 10 users and no cache gave between 687 and 1,807 requests per second.
+**Root cause:** Not established. Other programs, a warming laptop and growing data are all possible. The first attempt recorded nothing that could separate them.
+**Debugging process:** We checked CPU load after the test and found 43% in use. That was one reading, so it proves nothing about the test itself.
+**Solutions considered:** Publish the medians anyway (hides the problem); drop the slow runs (picks the results we like); measure the background load and repeat everything.
+**Solution implemented:** The script records CPU use before each scenario. We repeated the full test and kept the first attempt as evidence.
+**Code changes:** `cpuPercent` in [benchmark.ts](../server/scripts/benchmark.ts)
+**Verification:** Partly solved. In the second attempt, runs 2 and 3 were mostly close, but run 1 was still slower. We therefore compare the two setups within each run and mark the 10-user result as inconclusive. See [benchmark-results.md](benchmark-results.md).
+**Lessons learned:** Report the spread as well as the median. A shared laptop can show large differences, but not small ones.
+**Interview question:** How do you know that your benchmark is reliable?
+**Interview answer using STAR:**
+- Situation: My load test gave results that differed by more than two times between runs.
+- Task: I had to decide which conclusions were safe.
+- Action: I recorded the background CPU load, repeated everything, and compared both setups within the same run.
+- Result: The gain with 50 and 200 users appeared in every run, so I report it. With 10 users the runs disagreed, so I call it inconclusive.
+**Possible follow-up questions:** How would you set up a quieter test environment? How many runs are enough?
+
 ## Part 2: Potential failure scenarios
 
 Mitigations are **proposed** unless the last column says **Tested**. A tested scenario was prevented by design. It never happened as a bug.
@@ -140,21 +213,26 @@ Mitigations are **proposed** unless the last column says **Tested**. A tested sc
 |---|---|---|---|---|
 | PFS-001 | F3 Creation | Two requests check a code, both see it free, both insert | Insert directly and rely on the unique constraint | **Tested:** 50 concurrent inserts of one code |
 | PFS-002 | F3 Creation | A unique violation aborts the transaction, so every retry inside it fails | `ON CONFLICT DO NOTHING` | **Tested:** insert succeeds after a collision in the same transaction |
-| PFS-003 | F4 Idempotency | A client retries after a timeout and creates two links | Store the key and the URL in one transaction | Send the same key in parallel; expect one row |
-| PFS-004 | F4 Idempotency | The same key is reused with a different body | Store a request hash and return `422` on mismatch | Integration test |
+| PFS-003 | F4 Idempotency | A client retries after a timeout and creates two links | Store the key and the URL in one transaction | **Tested:** 20 parallel requests with one key, one link |
+| PFS-004 | F4 Idempotency | The same key is reused with a different body | Store a request hash and return `422` on mismatch | **Tested:** reused key returns 422 |
 | PFS-005 | F6 Pagination | PostgreSQL stores microseconds but JavaScript `Date` keeps milliseconds, so a cursor skips or repeats rows | Use `TIMESTAMPTZ(3)` with `domain_id, short_code` as tie-breakers | **Tested:** 25 links with one timestamp |
 | PFS-006 | F8 Cache | A reader loads an old row, a writer updates and clears the cache, then the reader stores the old value | Versioned marker and a Lua script | **Tested** with a controlled interleaving |
 | PFS-007 | F8 Cache | A popular key expires and many requests hit PostgreSQL together | Coalescing per process, TTL jitter | **Tested:** 100 concurrent misses, one read |
 | PFS-008 | F8 Cache | "Not found" is cached, then someone creates that alias | Clear the negative entry after creation; keep its TTL short | **Tested:** request, create, request again |
 | PFS-009 | F8 Cache | Redis is slow rather than down, so every redirect waits | Short command timeout, then fall back to PostgreSQL | **Tested** with a paused Redis |
 | PFS-010 | F8 Cache | Redis dies and all traffic hits PostgreSQL at once | Bounded connection pool, fast failure, load shedding | Stop Redis during a load test |
-| PFS-011 | F10 Analytics | A worker crashes after writing but before acknowledging, so clicks are processed twice | Deduplicate by event ID; aggregate only newly inserted events in the same transaction | Kill the worker between commit and acknowledgement |
-| PFS-012 | F10 Analytics | Redis evicts the click stream to make space for cache entries | Eviction policy that only affects keys with a TTL, or a separate Redis | Fill memory in a test |
-| PFS-013 | F10 Analytics | Two workers update the same daily rows in different orders and deadlock | Sort rows by key before the upsert | Run workers on overlapping batches |
+| PFS-011 | F10 Analytics | A worker crashes after writing but before acknowledging, so clicks are processed twice | Deduplicate by event ID; aggregate only newly inserted events in the same transaction | **Tested:** worker fails between commit and acknowledgement; counted once |
+| PFS-012 | F10 Analytics | Redis evicts the click stream to make space for cache entries | `volatile-lru`, set in render.yaml | Fill memory in a test |
+| PFS-013 | F10 Analytics | Two workers update the same daily rows in different orders and deadlock | Rows are sorted by key before the upsert | Partly: two workers in parallel, but not a forced deadlock |
 | PFS-014 | F11 Outbox | The process crashes after the database commit but before clearing the cache | Write an outbox event in the same transaction | Crash between the two steps |
 | PFS-015 | F16 Deployment | Each server instance opens its own pool and exhausts database connections | Pooled Neon endpoint and a limited pool per instance | Track connections during a load test |
 | PFS-016 | F3 Creation | An ID lease runs inside a transaction that rolls back, so the block is issued twice | The store accepts only the root client; the primary key is the final guard | Enforced by types only |
 | PFS-017 | F1 Schema | Two people edit the same link and one change is lost | Update only if `version` is unchanged | **Tested:** two concurrent edits, one succeeds |
+| PFS-018 | F2 Login | Two tabs refresh the same session, and one of them is treated as a thief | 409 for 10 seconds after a rotation; the website uses a lock across tabs | **Tested:** 5 parallel refreshes and 5 browser tabs |
+| PFS-019 | F2 Login | A stolen refresh token is used after the owner has refreshed | Reuse ends the session | **Tested** |
+| PFS-020 | F10 Analytics | An invalid event fails for ever and blocks the queue | Retry one by one, then dead-letter stream | **Tested** with a click on a missing link |
+| PFS-021 | F10 Analytics | A database outage turns good clicks into dead letters | Check the database before counting an attempt | **Tested** |
+| PFS-022 | F9 Limits | Clients fake their IP address to avoid limits | Trust only a fixed number of proxies; limit logins per account | **Tested** in the app; the real number of proxies must be checked after deployment |
 
 ## Entry template
 

@@ -2,14 +2,14 @@
 
 How Shortly grows, and what evidence justifies each step.
 
-**Current state:** Stage 2 works locally: an Express API with PostgreSQL and an optional Redis cache. The API also runs on Neon Functions with Neon PostgreSQL, but without Redis. Login, rate limiting and analytics do not exist yet.
+**Current state:** Stage 3 works locally: API, Redis, a click worker and a website. [architecture.md](architecture.md) describes it. An older API without accounts runs on Neon Functions; the new version is not deployed.
 
 | Stage | Architecture | Scope | Status |
 |---|---|---|---|
 | 1 | Single PostgreSQL | Build | Done |
 | 2 | PostgreSQL + Redis | Build | Done locally |
-| 3 | Async analytics and workers | Build | Planned |
-| 4 | Hash-based logical partitioning | Local experiment | Planned |
+| 3 | Async analytics and workers | Build | Done locally, without the outbox |
+| 4 | Hash-based logical partitioning | Local experiment | Simulated in [Scale Lab](scale-lab.md); no database experiment yet |
 | 5 | Distributed key-value storage | Design only | Proposal |
 | 6 | Multi-region | Design only | Proposal |
 
@@ -21,45 +21,45 @@ This project does not support trillions of links. Stages 5 and 6 explain how it 
 |---|---|---|---|
 | F0 | Express foundation: config, logging, errors, health, shutdown | Failure handling | Done |
 | F1 | Database schema and repositories | Composite keys, indexes | Done |
-| F2 | Authentication | JWT, refresh rotation | Token verification only; next |
+| F2 | Authentication | JWT, refresh rotation | Done |
 | F3 | Short codes and URL creation API | Uniqueness, retries | Done |
-| F4 | Idempotent creation | Transactions, isolation | Table only |
+| F4 | Idempotent creation | Transactions, isolation | Done |
 | F5 | Redirect | Hot path, HTTP caching | Done |
 | F6 | Link management | Cursor pagination, optimistic locking | Done |
 | F7 | PostgreSQL-only benchmark | Load testing, pooling | Done locally |
 | F8 | Redis cache and comparison | Invalidation, stampede | Done |
-| F9 | Rate limiting and URL safety | Atomic Lua, abuse | Planned |
-| F10 | Click pipeline | Streams, at-least-once delivery | Tables only |
+| F9 | Rate limiting and URL safety | Atomic Lua, abuse | Done for the API; not for redirects |
+| F10 | Click pipeline | Streams, at-least-once delivery | Done |
 | F11 | Outbox for cache invalidation | Dual-write problem | Planned |
-| F12 | Analytics API | Aggregation | Planned |
-| F13 | Partitioning experiment | Virtual buckets, consistent hashing | Planned |
+| F12 | Analytics API | Aggregation | Done |
+| F13 | Partitioning experiment | Virtual buckets, consistent hashing | Simulator done; PostgreSQL experiment planned |
 | F14 | Failure testing | Backpressure, degradation | Planned |
-| F15 | Next.js client | API-only frontend | Planned |
-| F16 | Deployment | Neon, Vercel, connection limits | API on Neon; Redis and client missing |
+| F15 | Next.js client | API-only frontend | Done |
+| F16 | Deployment | Neon, Vercel, connection limits | Configuration ready, not deployed |
 
 The PostgreSQL-only benchmark comes before Redis, so there is a real baseline to compare with.
 
 ## API modules
 
-URLs, redirect and health exist. See [url-api.md](url-api.md). The rest is proposed.
+See [url-api.md](url-api.md). Domains and `/docs` are proposed; the rest exists.
 
 | Module | Endpoints |
 |---|---|
 | Auth | `POST /api/v1/auth/register`, `/login`, `/refresh`, `/logout` |
 | URLs | `POST`, `GET /api/v1/urls`; `GET`, `PATCH`, `DELETE /api/v1/urls/:code` |
-| Analytics | `GET /api/v1/urls/:code/analytics?from=&to=` |
+| Analytics | `GET /api/v1/analytics`, `GET /api/v1/urls/:code/analytics` |
 | Domains | `POST`, `GET /api/v1/domains`; `POST /api/v1/domains/:id/verify` |
 | Redirect | `GET /:shortCode`, with the domain taken from the `Host` header |
-| Operations | `GET /health/live`, `GET /health/ready`, `GET /docs` |
+| Operations | `GET /health`, `GET /ready`, `GET /docs` |
 
 ## Folder structure
 
 ```text
-app/
-  server/src/modules/<feature>/   route, controller, service, validator
-  client/                         created in F15
+server/src/modules/<feature>/     route, controller, service, validator
+client/                           Next.js website
 packages/
   database/                       schema, migrations, connection, repositories
+  scale-lab/                      simulator, used only by the website
   shared/                         API contracts; created when the client needs them
   config/                         created when two packages share configuration
 docs/
@@ -98,7 +98,7 @@ Visitor --> Express --> Redis -- hit --> 302
 - **Complexity added:** Invalidation, stampede protection, timeouts and fallback.
 - **Trade-offs accepted:** A changed link may redirect to its old destination for a short, bounded time.
 - **Built:** see [caching.md](caching.md).
-- **Measured locally:** about twice the throughput on normal traffic, and no gain for a single hot link. See [benchmark-results.md](benchmark-results.md).
+- **Measured locally:** 1.7 to 2.1 times the throughput on normal traffic with 50 or 200 users, and no clear gain for a single hot link. See [benchmark-results.md](benchmark-results.md).
 - **Trigger for next stage:** We need click analytics, and writing to PostgreSQL during each redirect would undo the benefit of the cache.
 
 ## Stage 3: Asynchronous analytics and background workers
@@ -113,6 +113,7 @@ Link update --> PostgreSQL (link + outbox row) --> Worker --> clear cache
 - **Why change:** The visitor should not wait for analytics.
 - **Components introduced:** Redis Stream, worker process (same codebase, separate entry point), outbox table, daily aggregates.
 - **Complexity added:** Deduplication, retries, lag monitoring and backpressure.
+- **Built:** stream, worker, daily totals. See [analytics.md](analytics.md). The outbox is still planned.
 - **Trade-offs accepted:** Analytics are eventually consistent. If Redis is unavailable, some clicks are lost while redirects continue.
 - **Trigger for next stage:** Table and index size cause measurable problems such as slow maintenance or an index that no longer fits in memory.
 

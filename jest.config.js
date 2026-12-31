@@ -1,7 +1,7 @@
 /** @type {import("jest").Config} */
 module.exports = {
   testEnvironment: "node",
-  roots: ["<rootDir>/app/server", "<rootDir>/packages"],
+  roots: ["<rootDir>/server", "<rootDir>/packages"],
   testMatch: ["**/*.test.ts"],
   transform: { "^.+\\.ts$": ["ts-jest", { tsconfig: "<rootDir>/tsconfig.jest.json" }] },
   moduleNameMapper: { "^@shortly/database$": "<rootDir>/packages/database/src/index.ts" },
