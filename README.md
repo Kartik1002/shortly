@@ -526,7 +526,7 @@ The integration tests use real databases. They cover concurrent code collisions,
 
 ## Deployment
 
-The website and the API run as two services in **one Vercel project** on one domain: https://shortly-lovat-rho.vercel.app. On 1 January 2027 the website loaded and `/ready` confirmed the database connection.
+The website and the API run as two services in **one Vercel project** on one domain: https://shortly-lovat-rho.vercel.app. On 1 January 2027, registration, login, link creation, redirects and click analytics were checked there: 60 test visits produced 60 recorded clicks.
 
 | Part | Host |
 |---|---|

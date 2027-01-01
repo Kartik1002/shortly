@@ -10,7 +10,7 @@ The website and the API run together in **one Vercel project** on one domain. Po
 
 The configuration is in [vercel.json](../vercel.json). It uses [Vercel Services](https://vercel.com/docs/services), which is in beta.
 
-**Status:** Live at https://shortly-lovat-rho.vercel.app. On 2027-01-01 the website loaded, `/ready` confirmed the database connection, and the maintenance route rejected a request without its secret. An older version of the API was deployed on Neon Functions. See [below](#the-neon-functions-version).
+**Status:** Live at https://shortly-lovat-rho.vercel.app. On 2027-01-01, registration, login, link creation, redirects and click analytics worked there: 60 test visits produced 60 recorded clicks. The maintenance route rejected a request without its secret. An older version of the API was deployed on Neon Functions. See [below](#the-neon-functions-version).
 
 ## 1. Import the project
 
