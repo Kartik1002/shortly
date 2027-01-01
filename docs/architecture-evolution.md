@@ -2,7 +2,7 @@
 
 How Shortly grows, and what evidence justifies each step.
 
-**Current state:** Stage 3 works locally: API, Redis, a click worker and a website. [architecture.md](architecture.md) describes it. An older API without accounts runs on Neon Functions; the new version is not deployed.
+**Current state:** Stage 3 works locally: API, Redis, a click worker and a website. [architecture.md](architecture.md) describes it. It is [live on Vercel](https://shortly-lovat-rho.vercel.app/).
 
 | Stage | Architecture | Scope | Status |
 |---|---|---|---|
@@ -35,7 +35,7 @@ This project does not support trillions of links. Stages 5 and 6 explain how it 
 | F13 | Partitioning experiment | Virtual buckets, consistent hashing | Simulator done; PostgreSQL experiment planned |
 | F14 | Failure testing | Backpressure, degradation | Planned |
 | F15 | Next.js client | API-only frontend | Done |
-| F16 | Deployment | Neon, Vercel, connection limits | Configuration ready, not deployed |
+| F16 | Deployment | Neon, Vercel, connection limits | Live on Vercel with Neon |
 
 The PostgreSQL-only benchmark comes before Redis, so there is a real baseline to compare with.
 
