@@ -72,7 +72,7 @@ docs                Design, decisions and results
 | [Analytics](docs/analytics.md) | How clicks are counted once |
 | [Scale Lab](docs/scale-lab.md) | What the simulator shows and leaves out |
 | [Benchmarks](docs/benchmark-results.md) | Measured results |
-| [Deployment](docs/deployment.md) | Vercel, Render, Neon |
+| [Deployment](docs/deployment.md) | One Vercel project with Neon and Redis |
 | [Decisions](docs/engineering-decisions.md), [problems](docs/problems-and-solutions.md), [interview preparation](docs/interview-preparation.md), [evolution](docs/architecture-evolution.md) | Why it is built this way |
 
 ## Not built yet

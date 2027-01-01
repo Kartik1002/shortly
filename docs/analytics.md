@@ -61,6 +61,18 @@ After fixing the cause, `npm run replay:dead` puts dead letters back into the qu
 
 **Redis eviction:** the stream has no expiry. Use a `volatile-*` policy, so that a full Redis removes cache entries and not clicks.
 
+## Without a permanent worker
+
+Vercel runs code only while it handles requests. There, the API does the worker's job itself ([background-clicks.ts](../server/src/modules/clicks/background-clicks.ts)):
+
+1. Send the redirect.
+2. Add the click to the same Redis Stream.
+3. Store everything that is waiting, with the same worker code.
+
+The visitor does not wait for steps 2 and 3. Clicks that arrive during step 3 share one further run, so a busy link still writes in batches.
+
+If step 3 fails, the click stays in Redis. The next redirect or the daily job tries again. With little traffic, a failed click can therefore wait up to a day.
+
 ## Reports
 
 | Endpoint | Returns |

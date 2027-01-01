@@ -28,6 +28,8 @@ const schema = z.object({
   CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   CACHE_NEGATIVE_TTL_SECONDS: z.coerce.number().int().positive().default(30),
   JWT_SECRET: z.string().min(32, "must be at least 32 characters"),
+  /** Protects the daily maintenance route, which does not exist without it. */
+  CRON_SECRET: z.preprocess((value) => (value === "" ? undefined : value), z.string().min(16).optional()),
   /** Websites that may call the API from a browser. Not needed behind the Next.js proxy. */
   CORS_ORIGINS: origins.default([]),
   /**

@@ -205,6 +205,29 @@ A scenario moves to Part 1 only if it really occurs or is reproduced in a test. 
 - Result: The gain with 50 and 200 users appeared in every run, so I report it. With 10 users the runs disagreed, so I call it inconclusive.
 **Possible follow-up questions:** How would you set up a quieter test environment? How many runs are enough?
 
+### Problem ID: PROB-009
+
+**Date:** 2027-01-01
+**Origin:** Found by a test
+**Feature/module:** Deployment to Vercel
+**Problem encountered:** Vercel's build reported success, but the packaged API would not have worked.
+**Expected behavior:** The package starts `src/vercel.ts`, as set in `vercel.json`.
+**Actual behavior:** The build log named `src/vercel.ts`, but the package's settings said `"handler": "server/app.js"`. That file only contains functions and no running app.
+**Root cause:** Our build command also compiled the server into `dist`. If a `dist` folder exists, Vercel's builder looks for well-known file names there and found `app.js`.
+**Debugging process:** We ran `vercel build` locally and opened the package instead of trusting the log. Then we read how the builder searches for its start file.
+**Solutions considered:** Rename `app.ts` (fragile); put the entry point into a separate folder; do not compile the server ourselves, because Vercel does it anyway.
+**Solution implemented:** The Vercel build only prepares the database package.
+**Code changes:** `build:vercel` in [package.json](../package.json)
+**Verification:** The package now starts `vercel.cjs`. We ran it in a separate folder behind the routes from `vercel.json`, and all 7 browser tests passed.
+**Lessons learned:** A successful build does not prove that the result starts. Run the package itself.
+**Interview question:** Tell me about a bug you caught before production.
+**Interview answer using STAR:**
+- Situation: I prepared my API for Vercel, and the build was green.
+- Task: I wanted to be sure that it would really start.
+- Action: I inspected the package and saw that it pointed to the wrong file, because my own build output confused the builder. I removed that output and tested the package with my browser tests.
+- Result: I fixed it before the first deployment.
+**Possible follow-up questions:** How would you automate this check in CI?
+
 ## Part 2: Potential failure scenarios
 
 Mitigations are **proposed** unless the last column says **Tested**. A tested scenario was prevented by design. It never happened as a bug.

@@ -114,6 +114,7 @@ Link update --> PostgreSQL (link + outbox row) --> Worker --> clear cache
 - **Components introduced:** Redis Stream, worker process (same codebase, separate entry point), outbox table, daily aggregates.
 - **Complexity added:** Deduplication, retries, lag monitoring and backpressure.
 - **Built:** stream, worker, daily totals. See [analytics.md](analytics.md). The outbox is still planned.
+- **On Vercel:** there is no permanent worker. The API runs the worker's code after each redirect (DEC-023).
 - **Trade-offs accepted:** Analytics are eventually consistent. If Redis is unavailable, some clicks are lost while redirects continue.
 - **Trigger for next stage:** Table and index size cause measurable problems such as slow maintenance or an index that no longer fits in memory.
 

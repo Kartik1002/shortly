@@ -36,8 +36,9 @@ Only describe a decision as something you *did* in an interview once it is **Imp
 | DEC-017 | Cache invalidation | Versioned marker instead of `DEL` | F8 | Implemented |
 | DEC-019 | Password hashing | scrypt from Node.js, N=2^15, r=8, p=3 | F2 | Implemented and tested locally, not deployed |
 | DEC-020 | Browser to API | Next.js forwards `/api/*` to Express; no direct cross-site calls | F15 | Implemented and tested locally, not deployed |
-| DEC-021 | Hosting of API and worker | Render for API, worker and Redis | F16 | Prepared, not deployed |
+| DEC-021 | Hosting of API and worker | Render for API, worker and Redis | F16 | Superseded by DEC-023; kept as an alternative |
 | DEC-022 | Scale Lab | Separate package that runs in the browser | F13 | Implemented and tested locally, not deployed |
+| DEC-023 | Website and API in one Vercel project | Vercel Services; clicks are stored after the response | F16 | Built and tested locally, not deployed |
 | DEC-018 | Express on Neon Functions | Loopback adapter around the normal Express app | F16 | Deployed 2026-12-31, without Redis |
 
 Full entries are added when a feature is designed.
@@ -850,6 +851,60 @@ What happens when you go from four to five database servers?
 
 **My understanding:**
 If every book's shelf depends on the number of shelves, one new shelf reshuffles the library. If books are in boxes, I only carry some boxes.
+
+---
+
+### Decision ID: DEC-023
+
+**Status:** Built and tested locally, not deployed
+
+**Feature:** Deployment
+
+**Problem:**
+The website and the API should be deployed together in one Vercel project. Vercel does not keep a normal process running between requests, but our click worker is such a process.
+
+**Context:**
+Redirects must not wait for analytics, and a click must be counted at most once.
+
+**Options considered:**
+
+| Option | Good | Bad |
+|---|---|---|
+| Store clicks after each response, daily job for leftovers | No extra process, reuses queue and worker code, fits the free plan's daily cron limit | A failed click may wait for the next redirect or the daily job |
+| Vercel Daemon | The worker stays unchanged | Uses memory all day, even when idle; needs a container; public beta |
+| Write clicks directly to PostgreSQL | No queue | A failed write loses the click; no batches for hot links |
+| API and worker on Render | The original design | Two platforms, paid plans |
+
+**Decision made:**
+Two Vercel Services, one domain, and click storage after the response.
+
+**Reason for selection:**
+It keeps the guarantees of the queue without a process that runs and costs all day.
+
+**Implementation:**
+[vercel.json](../vercel.json), [vercel.ts](../server/src/vercel.ts), [background-clicks.ts](../server/src/modules/clicks/background-clicks.ts), [maintenance.routes.ts](../server/src/modules/maintenance/maintenance.routes.ts). Tests: [vercel.test.ts](../server/test/vercel.test.ts).
+
+**Trade-offs:**
+Vercel Services is in beta. Pages and short codes share one address space, so page names are reserved. Clean-up runs daily instead of hourly.
+
+**Scalability implications:**
+Each instance stores waiting clicks, and instances share the queue safely. With very high traffic, a permanent worker makes larger batches and fewer database writes.
+
+**Alternative at larger scale:**
+The permanent worker, as a daemon or on another host. Its code already exists.
+
+**Interview question:**
+How do you run background jobs on a serverless platform?
+
+**Interview answer:**
+"I send the redirect first and then use `waitUntil`, which keeps the function alive for work after the response. The click goes into a Redis Stream before I write it to PostgreSQL. If the write fails, the click is still in the stream, and the next request or a daily job picks it up."
+
+**Follow-up questions:**
+- What if the function stops before the click reaches Redis?
+- When would you go back to a permanent worker?
+
+**My understanding:**
+There is no employee waiting in the back room any more. Each cashier puts the receipts away after the customer has left.
 
 ---
 

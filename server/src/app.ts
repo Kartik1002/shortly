@@ -2,6 +2,7 @@ import {
   createDatabase,
   type DatabaseOptions,
   PrismaAnalyticsRepository,
+  PrismaClickEventRepository,
   PrismaCustomDomainRepository,
   PrismaIdempotencyStore,
   PrismaSessionRepository,
@@ -22,8 +23,16 @@ import { analyticsRoutes } from "./modules/analytics/analytics.routes";
 import { AnalyticsService } from "./modules/analytics/analytics.service";
 import { authRoutes } from "./modules/auth/auth.routes";
 import { AuthService } from "./modules/auth/auth.service";
-import { noClickPublisher, RedisClickPublisher } from "./modules/clicks";
+import {
+  BackgroundClicks,
+  ClickWorker,
+  noClickPublisher,
+  RedisClickPublisher,
+  type RunInBackground,
+} from "./modules/clicks";
 import { healthRoutes } from "./modules/health/health.routes";
+import { cleanUp } from "./modules/maintenance/clean-up";
+import { maintenanceRoutes } from "./modules/maintenance/maintenance.routes";
 import { MemoryRateLimiter, RedisRateLimiter } from "./modules/rate-limit/rate-limiter";
 import { redirectRoutes } from "./modules/redirect/redirect.routes";
 import { RedirectService } from "./modules/redirect/redirect.service";
@@ -32,7 +41,7 @@ import { CachedUrlLookup, noUrlCache, RedisUrlCache } from "./modules/url-cache"
 import { DomainResolver } from "./modules/urls/domain-resolver";
 import { urlRoutes } from "./modules/urls/url.routes";
 import { UrlService } from "./modules/urls/url.service";
-import { createCacheRedis } from "./shared/redis";
+import { createBackgroundRedis, createCacheRedis } from "./shared/redis";
 
 export interface Application {
   http: Express;
@@ -42,16 +51,21 @@ export interface Application {
   close(): Promise<void>;
 }
 
+export interface ApplicationOptions extends Pick<DatabaseOptions, "onPool"> {
+  /** Set on hosts without a permanent worker. The API then stores clicks itself. */
+  runInBackground?: RunInBackground;
+}
+
 /** Wires everything together. This is the only place that knows all modules. */
 export function createApplication(
   config: Config,
-  options: Pick<DatabaseOptions, "onPool"> = {},
+  { runInBackground, ...databaseOptions }: ApplicationOptions = {},
 ): Application {
   const logger = pino({ level: config.LOG_LEVEL });
   const db = createDatabase({
     connectionString: config.DATABASE_URL,
     poolMax: config.DATABASE_POOL_MAX,
-    ...options,
+    ...databaseOptions,
   });
   const urls = new PrismaUrlMappingRepository(db);
   const domains = new PrismaCustomDomainRepository(db);
@@ -59,7 +73,7 @@ export function createApplication(
 
   // Redis is optional. Every use of it below has a fallback.
   const redis = config.REDIS_URL
-    ? createCacheRedis(config.REDIS_URL, config.REDIS_TIMEOUT_MS, logger)
+    ? createCacheRedis(config.REDIS_URL, config.REDIS_TIMEOUT_MS, logger, Boolean(runInBackground))
     : undefined;
   const onRedisError = (operation: string) => (err: unknown) =>
     logger.debug({ err, operation }, "Redis operation failed");
@@ -70,7 +84,27 @@ export function createApplication(
         onError: (err, operation) => onRedisError(operation)(err),
       })
     : noUrlCache;
-  const clicks = redis ? new RedisClickPublisher(redis, onRedisError("publish click")) : noClickPublisher;
+  const backgroundRedis = config.REDIS_URL && runInBackground
+    ? createBackgroundRedis(config.REDIS_URL, logger)
+    : undefined;
+  const backgroundClicks = backgroundRedis && runInBackground
+    ? new BackgroundClicks(
+        backgroundRedis,
+        new ClickWorker({
+          redis: backgroundRedis,
+          logger,
+          events: new PrismaClickEventRepository(db),
+          isDatabaseUp: () => db.$queryRaw`SELECT 1`.then(() => true, () => false),
+          // Instances may share this name: Redis gives each message to one reader.
+          consumer: "background",
+          blockMs: 0,
+        }),
+        runInBackground,
+        (err) => logger.warn({ err }, "Storing clicks failed"),
+      )
+    : undefined;
+  const clicks = backgroundClicks
+    ?? (redis ? new RedisClickPublisher(redis, onRedisError("publish click")) : noClickPublisher);
   const memoryLimiter = new MemoryRateLimiter();
   const limiter = redis
     ? new RedisRateLimiter(redis, memoryLimiter, onRedisError("rate limit"))
@@ -116,6 +150,15 @@ export function createApplication(
     }),
   );
   http.use(healthRoutes({ checkDatabase: () => db.$queryRaw`SELECT 1`, isDraining: () => draining }));
+
+  if (config.CRON_SECRET) {
+    http.use(
+      maintenanceRoutes(config.CRON_SECRET, async () => {
+        await backgroundClicks?.drain();
+        return cleanUp(db);
+      }),
+    );
+  }
 
   // Not applied to redirects: Helmet's defaults would hide the referrer from
   // destinations and stop short links from working as image sources.
@@ -167,6 +210,7 @@ export function createApplication(
     },
     async close() {
       redis?.disconnect();
+      backgroundRedis?.disconnect();
       await db.$disconnect();
     },
   };

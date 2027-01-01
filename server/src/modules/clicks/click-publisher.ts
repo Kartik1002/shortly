@@ -20,8 +20,10 @@ export class RedisClickPublisher implements ClickPublisher {
   publish(event: ClickEvent): void {
     // Not awaited on purpose. If Redis is down this click is lost, but the
     // visitor has already been redirected.
-    this.redis
-      .xadd(CLICK_STREAM, "MAXLEN", "~", MAX_STREAM_LENGTH, "*", "event", JSON.stringify(event))
-      .catch(this.onError);
+    addClick(this.redis, event).catch(this.onError);
   }
+}
+
+export async function addClick(redis: Redis, event: ClickEvent): Promise<void> {
+  await redis.xadd(CLICK_STREAM, "MAXLEN", "~", MAX_STREAM_LENGTH, "*", "event", JSON.stringify(event));
 }

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sin1"],
+  "services": {
+    "client": {
+      "root": "client",
+      "framework": "nextjs"
+    },
+    "server": {
+      "root": "server",
+      "framework": "express",
+      "entrypoint": "src/vercel.ts",
+      "buildCommand": "cd .. && npm run build:vercel"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "server" } },
+    { "source": "/(login|register|links|analytics|scale-lab)", "destination": { "service": "client" } },
+    { "source": "/([0-9A-Za-z_-]{3,32})", "destination": { "service": "server" } },
+    { "source": "/(.*)", "destination": { "service": "client" } }
+  ],
+  "crons": [{ "path": "/api/cron/maintenance", "schedule": "0 20 * * *" }]
+}

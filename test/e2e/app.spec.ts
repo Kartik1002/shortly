@@ -3,6 +3,9 @@ import { expect, type Page, test } from "@playwright/test";
 // Start the app first with `npm run demo`.
 const password = "correct horse battery";
 const unique = () => Math.random().toString(36).slice(2, 12);
+/** On Vercel, short links share the website's address. */
+const SHORT_LINKS = process.env.SHORT_LINKS_ORIGIN ?? "http://localhost:3000";
+
 async function register(page: Page): Promise<string> {
   const email = `e2e-${unique()}@example.com`;
   await page.goto("/register");
@@ -22,7 +25,7 @@ test("a link from creation to analytics and deletion", async ({ page, request })
   await page.getByRole("button", { name: "Shorten" }).click();
   await expect(page.getByText("Your link is ready")).toBeVisible();
 
-  const visit = () => request.get(`http://localhost:3000/${alias}`, { maxRedirects: 0 });
+  const visit = () => request.get(`${SHORT_LINKS}/${alias}`, { maxRedirects: 0 });
   expect((await visit()).headers().location).toBe("https://example.com/first");
   await visit();
 

@@ -1,8 +1,11 @@
 import { z } from "zod";
 
 const MAX_URL_LENGTH = 2048;
-/** Paths the server uses itself, now or soon. */
-const RESERVED_ALIASES = new Set(["api", "health", "ready", "docs", "admin", "login", "static"]);
+/** Paths used by the server or by the website, which can share one domain. */
+const RESERVED_ALIASES = new Set([
+  "api", "health", "ready", "docs", "admin", "static",
+  "login", "register", "links", "analytics", "scale-lab",
+]);
 
 export const shortCodeSchema = z
   .string()

@@ -1,34 +1,33 @@
 # Architecture
 
-Shortly is one Express application, one background worker and one website. They share PostgreSQL and Redis. How this could grow is described in [architecture-evolution.md](architecture-evolution.md).
+Shortly is one Express application and one website. They run in one Vercel project and use PostgreSQL and Redis. How this could grow is described in [architecture-evolution.md](architecture-evolution.md).
 
 ## Overview
 
 ```mermaid
 flowchart TB
-  subgraph Vercel
+  subgraph Vercel[One Vercel project, one domain]
     W[Next.js website]
-  end
-  subgraph Render
     A[Express API]
-    K[Worker]
-    R[(Redis<br/>cache, rate limits, click stream)]
   end
+  R[(Redis<br/>cache, rate limits, click stream)]
   subgraph Neon
     P[(PostgreSQL<br/>source of truth)]
   end
-  B[Link owner] --> W -- "forwards /api/*" --> A
+  B[Link owner] -- "pages" --> W
+  B -- "/api/*" --> A
   V[Visitor] -- "GET /abc" --> A
   A <--> R
   A <--> P
-  R --> K --> P
 ```
+
+On Vercel, the API also stores clicks, after it has sent the redirect. On a server that runs all the time, a separate worker does this (`npm run worker`). Both use the same code. See [analytics.md](analytics.md#without-a-permanent-worker).
 
 | Part | Responsibility | If it fails |
 |---|---|---|
 | Website | Pages only, no business logic | Redirects and the API keep working |
 | API | Accounts, links, redirects, reports | The service is down |
-| Worker | Clicks, expired data | Clicks wait in Redis |
+| Click storage (API or worker) | Moves clicks from Redis to PostgreSQL | Clicks wait in Redis |
 | Redis | Cache, shared rate limits, click queue | Redirects read PostgreSQL; limits apply per process; new clicks are lost |
 | PostgreSQL | All permanent data | Cached links keep redirecting for up to 5 minutes; everything else returns 503 |
 

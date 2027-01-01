@@ -1,16 +1,11 @@
 import { hostname } from "node:os";
 import path from "node:path";
-import {
-  createDatabase,
-  PrismaClickEventRepository,
-  PrismaIdempotencyStore,
-  PrismaSessionRepository,
-  PrismaUrlMappingRepository,
-} from "@shortly/database";
+import { createDatabase, PrismaClickEventRepository } from "@shortly/database";
 import { config as loadEnvFile } from "dotenv";
 import { pino } from "pino";
 import { loadConfig } from "./config/env";
 import { ClickWorker } from "./modules/clicks";
+import { cleanUp } from "./modules/maintenance/clean-up";
 import { createWorkerRedis } from "./shared/redis";
 
 /** Background process: click events and hourly clean-up. Serves no requests. */
@@ -31,25 +26,15 @@ const worker = new ClickWorker({
   consumer: `${hostname()}-${process.pid}`,
 });
 
-const EXPIRY_BATCH = 1_000;
-async function cleanUp(): Promise<void> {
+async function runCleanUp(): Promise<void> {
   try {
-    const now = new Date();
-    const sessions = await new PrismaSessionRepository(db).deleteExpired(now);
-    const idempotencyKeys = await new PrismaIdempotencyStore(db).deleteExpired(now);
-    const urls = new PrismaUrlMappingRepository(db);
-    let expiredUrls = 0;
-    // Redirects check the date themselves. This only updates the stored status.
-    for (let batch = EXPIRY_BATCH; batch === EXPIRY_BATCH; expiredUrls += batch) {
-      batch = (await urls.markExpired(now, EXPIRY_BATCH)).length;
-    }
-    logger.info({ sessions, idempotencyKeys, expiredUrls }, "Clean-up finished");
+    logger.info(await cleanUp(db), "Clean-up finished");
   } catch (error) {
     logger.error({ err: error }, "Clean-up failed; trying again in an hour");
   }
 }
-void cleanUp();
-const cleanUpTimer = setInterval(() => void cleanUp(), 60 * 60 * 1_000);
+void runCleanUp();
+const cleanUpTimer = setInterval(() => void runCleanUp(), 60 * 60 * 1_000);
 
 function shutdown(signal: string): void {
   logger.info({ signal }, "Stopping after the current batch");

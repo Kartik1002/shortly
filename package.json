@@ -22,6 +22,7 @@
     "token": "npm run token -w @shortly/server --",
     "bench": "npm run bench -w @shortly/server --",
     "build:server": "npm run build -w @shortly/database && npm run build -w @shortly/server",
+    "build:vercel": "npm run build -w @shortly/database && node server/scripts/migrate-production.mjs",
     "worker": "npm run worker -w @shortly/server",
     "dev:worker": "npm run dev:worker -w @shortly/server",
     "dev:client": "npm run dev -w @shortly/client",

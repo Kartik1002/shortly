@@ -17,6 +17,7 @@ export interface ClickWorkerOptions {
   maxAttempts?: number;
   /** Wait before the second attempt. Doubles with every further attempt. */
   retryDelayMs?: number;
+  /** How long to wait for new messages. 0 means not at all. */
   blockMs?: number;
 }
 
@@ -83,10 +84,23 @@ export class ClickWorker {
     return (await this.process(await this.claimRetries())) && (await this.process(await this.readNew()));
   }
 
+  /** Empties the stream once instead of waiting for more. Retries that are not due yet stay. */
+  async drain(): Promise<void> {
+    await this.createGroup();
+    for (let more = true; more; ) {
+      if (!(await this.process(await this.claimRetries()))) return;
+      const messages = await this.readNew();
+      if (!(await this.process(messages))) return;
+      more = messages.length === this.options.batchSize;
+    }
+  }
+
   private async readNew(): Promise<Message[]> {
     const { redis, consumer, batchSize, blockMs } = this.options;
-    const reply = (await redis.xreadgroup(
-      "GROUP", CLICK_GROUP, consumer, "COUNT", batchSize, "BLOCK", blockMs, "STREAMS", CLICK_STREAM, ">",
+    // For Redis, "BLOCK 0" means waiting for ever.
+    const reply = (await (blockMs > 0
+      ? redis.xreadgroup("GROUP", CLICK_GROUP, consumer, "COUNT", batchSize, "BLOCK", blockMs, "STREAMS", CLICK_STREAM, ">")
+      : redis.xreadgroup("GROUP", CLICK_GROUP, consumer, "COUNT", batchSize, "STREAMS", CLICK_STREAM, ">")
     )) as Array<[stream: string, entries: StreamEntry[]]> | null;
     return toMessages(reply?.[0]?.[1] ?? [], () => 1);
   }

@@ -1,31 +1,99 @@
 # Deployment
 
-| Part | Host | Configuration |
+The website and the API run together in **one Vercel project** on one domain. PostgreSQL is on Neon, Redis comes from the Vercel Marketplace or another provider.
+
+| Path | Goes to |
+|---|---|
+| `/api/...` | Express API (`server`) |
+| `/`, `/login`, `/register`, `/links`, `/analytics`, `/scale-lab` | Website (`client`) |
+| `/abc` and other possible short codes | Express API, which redirects |
+
+The configuration is in [vercel.json](../vercel.json). It uses [Vercel Services](https://vercel.com/docs/services), which is in beta.
+
+**Status:** Built with Vercel's own build tool and tested locally, but **not deployed yet**. An older version of the API is still running on Neon Functions. See [below](#the-neon-functions-version).
+
+## 1. Import the project
+
+1. Push the repository to GitHub, GitLab or Bitbucket.
+2. In Vercel, choose **Add New > Project** and select the repository.
+3. Keep **Root Directory** at the top folder, not `client` or `server`. The framework must be **Services**.
+4. Do not press Deploy yet: the first deployment goes straight to production.
+
+## 2. Environment variables
+
+Add the contents of `.env.vercel` (**Import .env**), for **Production** only. The file contains secrets, so Git ignores it.
+
+| Variable | Needed | Meaning |
 |---|---|---|
-| Website | Vercel | [client/vercel.json](../client/vercel.json) |
-| API and worker | Render | [render.yaml](../render.yaml) |
-| Redis | Render Key Value | [render.yaml](../render.yaml) |
-| PostgreSQL | Neon | [migrations](../packages/database/prisma/migrations) |
+| `DATABASE_URL` | Yes | Neon, pooled (`-pooler` in the host) |
+| `DATABASE_URL_UNPOOLED` | Yes | Neon, direct. Used for migrations during the build |
+| `JWT_SECRET` | Yes | Signs logins; at least 32 characters |
+| `CRON_SECRET` | Yes | Protects the daily maintenance; at least 16 characters |
+| `REDIS_URL` | For analytics | Without it there are no click analytics and no cache, and each server instance counts rate limits alone |
 
-**Status:** These files are prepared but have **not been deployed**. An older version of the API, without accounts and analytics, is running on Neon Functions. See [below](#the-neon-functions-version).
+Also check that **Enable access to System Environment Variables** is on. The API learns its public address from them. Without them, short links do not work.
 
-**Why Render?** The worker must run all the time, and the API should be close to Redis. Render offers a web service, a worker and Redis on one private network. Any host that can do the same works too; the application is plain Node.js.
+**Previews** have no database settings, so their API does not work. To use previews, create a separate Neon branch and add its values for **Preview**. Never give previews the production database.
 
-The web service, worker and Redis plans in `render.yaml` cost money. Check [Render's prices](https://render.com/pricing) first.
+## 3. Redis
 
-## 1. Neon
+1. In the project, open **Storage** and add a Redis database, ideally in Singapore.
+2. Connect it to **Production**. The app needs the variable name `REDIS_URL` and a `redis://` or `rediss://` address, not an HTTP address.
+3. Set the eviction policy to `volatile-lru` if the provider allows it, so a full cache cannot push out waiting clicks.
 
-1. Test the migration on a branch, never on production first:
-   ```bash
-   neon checkout test-migration --create --env .env.local
-   npm run db:migrate
-   ```
-2. Copy two connection strings: pooled (with `-pooler`) for the app and direct for migrations. Use `sslmode=verify-full`.
-3. Render runs `npm run db:migrate` before each release. If it fails, the old version keeps running.
+You can also add Redis after the first deployment. Redeploy afterwards.
 
-The migration `20261231120000_auth_and_analytics` drops the column `click_events.user_agent`. No version of Shortly has ever written to that column.
+## 4. Deploy
 
-## 2. Render
+Press **Deploy**. A production build runs new migrations first. If one fails, the build stops and the old version stays online.
+
+The next production build runs `20261231120000_auth_and_analytics`. It adds tables and drops the column `click_events.user_agent`, which no version has ever written to. To test a migration first, use a Neon branch:
+
+```bash
+neon checkout test-migration --create --env .env.local
+npm run db:migrate
+```
+
+## 5. Check
+
+- `https://YOUR-DOMAIN/ready` returns `{"status":"ok"}`
+- Register, log in, reload the page, log out
+- Create a link, open it, change it, open it again
+- The click appears in the analytics within a few seconds
+- `https://YOUR-DOMAIN/api/cron/maintenance` returns 401 in the browser
+- Logs contain request IDs and no tokens or cookies
+
+## What differs on Vercel
+
+- **No permanent worker.** After each redirect, the API stores the waiting clicks in the background. See [analytics.md](analytics.md#without-a-permanent-worker).
+- **Clean-up runs once a day** (20:00 UTC) instead of every hour. Expired links stop working on time anyway, because each redirect checks the date.
+- **Region:** `sin1` (Singapore), next to the Neon database. Change `regions` in `vercel.json` if the database moves.
+- **Client addresses:** Vercel overwrites `X-Forwarded-For`, so visitors cannot fake their address to avoid rate limits.
+- **New website pages** must be added to `rewrites` in `vercel.json` and to `RESERVED_ALIASES`. A test fails if you forget.
+
+### Your own domain
+
+Add it under **Settings > Domains** and redeploy. Short links then use the shortest production domain. To choose another one, set `PUBLIC_BASE_URL` and `PLATFORM_HOSTNAMES`.
+
+### Try the build locally
+
+`npx vercel build` shows what Vercel will build. On Windows it needs permission to create symbolic links (Developer Mode).
+
+## Operations
+
+| Situation | What to do |
+|---|---|
+| Clicks do not appear | Is `REDIS_URL` set? Search the logs for "Storing clicks failed", then check `XLEN clicks` in Redis. A growing number means clicks are not being stored. |
+| Dead letters (`XLEN clicks:dead`) | Read the `reason`, fix the cause, then run `npm run replay:dead` |
+| Suspected cache problem | Set `URL_CACHE_ENABLED=false`. Redirects then read PostgreSQL. |
+| Bad release | Use Instant Rollback in Vercel. Migrations only move forward, so keep them compatible with the previous version. |
+| More API servers | Each instance holds up to 5 connections (`DATABASE_POOL_MAX`). Neon's pooler shares them |
+
+**Not set up:** monitoring and alerts, automatic database backups beyond Neon's restore window, and a CI pipeline.
+
+## Alternative: API and worker on Render
+
+[render.yaml](../render.yaml) runs the API, a permanent worker and Redis on Render. Choose this if background work outgrows Vercel. It needs paid plans and has **not been tested on Render**.
 
 1. Push the repository to GitHub, then choose **New > Blueprint** in Render and select it.
 2. Enter the values it asks for:
@@ -55,33 +123,7 @@ curl -si -H "X-Forwarded-For: 1.2.3.4" https://YOUR-API/api/v1/urls | grep -i ra
 
 Visitors who use the website arrive through Vercel, which adds another proxy. With a value that is safe for direct callers, website users may share limits. The stricter solution is one domain for both, for example `app.sho.example` and `api.sho.example`, with the browser calling the API directly. Password guessing is also limited per account, which does not depend on the address.
 
-## 3. Vercel
-
-1. Import the repository and set **Root Directory** to `client`.
-2. Set `API_ORIGIN` to the API address, for example `https://shortly-api.onrender.com`. It is read **during the build**, so redeploy after changing it.
-3. Deploy, register an account, create a link and open it.
-
-Vercel can cache forwarded responses that allow it. The API sends `Cache-Control: no-store`, so personal data is never cached there.
-
-## 4. After every deployment
-
-- `/ready` returns 200
-- Register, log in, reload the page, log out
-- Create a link, open it, change it, open it again
-- The click appears in the analytics within a few seconds (this proves that the worker runs)
-- Logs contain request IDs and no tokens or cookies
-
-## Operations
-
-| Situation | What to do |
-|---|---|
-| Clicks do not appear | Check the worker's logs, then `XLEN clicks` in Redis. A growing number means the worker is not keeping up. |
-| Dead letters (`XLEN clicks:dead`) | Read the `reason`, fix the cause, then run `npm run replay:dead` |
-| Suspected cache problem | Set `URL_CACHE_ENABLED=false`. Redirects then read PostgreSQL. |
-| Bad release | Roll back in Render. Migrations only move forward, so keep them compatible with the previous version. |
-| More API servers | Total connections are servers × `DATABASE_POOL_MAX` + 3 per worker |
-
-**Not set up:** monitoring and alerts, automatic database backups beyond Neon's restore window, and a CI pipeline.
+The website stays on Vercel as its own project: set **Root Directory** to `client` and `API_ORIGIN` to the API address. `API_ORIGIN` is read during the build.
 
 ## The Neon Functions version
 
@@ -90,4 +132,4 @@ Vercel can cache forwarded responses that allow it. The API sends `Cache-Control
 - Neon offers no Redis and no permanently running worker, so there would be no analytics.
 - Neon's guidance says that `X-Forwarded-For` is not a trustworthy client address there. All anonymous callers would share one limit, so one person could block logins for everyone.
 
-Delete the function once Render is running.
+Delete the function once the new version is running.
