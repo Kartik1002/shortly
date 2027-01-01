@@ -73,7 +73,7 @@ docs                Design, decisions and results
 | [Scale Lab](docs/scale-lab.md) | What the simulator shows and leaves out |
 | [Benchmarks](docs/benchmark-results.md) | Measured results |
 | [Deployment](docs/deployment.md) | One Vercel project with Neon and Redis |
-| [Decisions](docs/engineering-decisions.md), [problems](docs/problems-and-solutions.md), [interview preparation](docs/interview-preparation.md), [evolution](docs/architecture-evolution.md) | Why it is built this way |
+| [Evolution](docs/architecture-evolution.md) | How the design grew, and what comes next |
 
 ## Not built yet
 

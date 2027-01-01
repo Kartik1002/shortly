@@ -12,3 +12,16 @@ next-env.d.ts
 *.tsbuildinfo
 test-results/
 .vercel/
+
+/docs/*
+!/docs/analytics.md
+!/docs/architecture.md
+!/docs/architecture-evolution.md
+!/docs/benchmark-results.md
+!/docs/caching.md
+!/docs/database-design.md
+!/docs/deployment.md
+!/docs/scale-lab.md
+!/docs/short-code-generation.md
+!/docs/url-api.md
+!/docs/evidence/
