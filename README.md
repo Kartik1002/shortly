@@ -4,7 +4,7 @@ A full-stack URL shortener with a cached redirect path, asynchronous click analy
 
 **[Live demo](https://shortly-lovat-rho.vercel.app/)** · [Architecture](#system-architecture) · [Database design](#database-design) · [API](#api-reference) · [Benchmarks](#benchmarks) · [Run it locally](#local-development)
 
-![Shortly landing page](docs/images/landing.png)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/landing-dark.png"><img alt="Shortly landing page" src="docs/images/landing.png"></picture>
 
 ## Contents
 
@@ -55,19 +55,27 @@ Shortening a URL is simple. Doing it correctly under concurrency, retries and pa
 
 ## Screenshots
 
+The website has a light and a dark theme. It follows the device by default, and the menu at the top right can fix either one.
+
+| Light | Dark |
+|---|---|
+| ![Links page in the light theme](docs/images/dashboard.png) | ![Links page in the dark theme](docs/images/dashboard-dark.png) |
+
+The images below follow your own device theme.
+
 | Your links | Creating a link |
 |---|---|
-| ![List of links with copy, details, pause and delete actions](docs/images/dashboard.png) | ![Form with custom ending, expiry date and redirect type](docs/images/create-link.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png"><img alt="List of links with copy, details, pause and delete actions" src="docs/images/dashboard.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/create-link-dark.png"><img alt="Form with custom ending, expiry date and redirect type" src="docs/images/create-link.png"></picture> |
 | Copy, edit, pause or delete links. Paused links are marked. | Optional custom ending, expiry date and redirect type. |
 
 | Analytics for all links | Details of one link |
 |---|---|
-| ![Clicks per day, devices, referrers and most visited links](docs/images/analytics.png) | ![Edit form and analytics of a single link](docs/images/link-details.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/analytics-dark.png"><img alt="Clicks per day, devices, referrers and most visited links" src="docs/images/analytics.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/link-details-dark.png"><img alt="Edit form and analytics of a single link" src="docs/images/link-details.png"></picture> |
 | Daily clicks, devices, referring sites and the most visited links. | Change the destination or expiry, with analytics for this link. |
 
 | Registration | Login | Scale Lab |
 |---|---|---|
-| ![Registration page](docs/images/register.png) | ![Login page](docs/images/login.png) | ![Scale Lab sharding simulator](docs/images/scale-lab.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/register-dark.png"><img alt="Registration page" src="docs/images/register.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/login-dark.png"><img alt="Login page" src="docs/images/login.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/scale-lab-dark.png"><img alt="Scale Lab sharding simulator" src="docs/images/scale-lab.png"></picture> |
 | Passwords need at least 12 characters. | Wrong email and wrong password give the same message. | Simulates sharding in the browser. Not connected to real data. |
 
 ## Features
@@ -82,6 +90,7 @@ Everything in this section is implemented. Planned work is listed under [Limitat
 - **Expiry dates**, checked on every redirect
 - **Accounts:** registration, login, logout, and logout from all devices (API only)
 - **Analytics:** clicks by day, week or month, device types, referring sites and the ten most visited links
+- **Light and dark themes** that follow the device, with a manual choice saved in the browser
 
 ### Backend engineering
 
@@ -517,7 +526,7 @@ This builds everything and starts the website, the API and the worker with tempo
 | Command | What it does |
 |---|---|
 | `npm test` | 199 unit and integration tests on temporary PostgreSQL and Redis servers |
-| `npm run test:e2e` | 7 browser tests. Needs Chrome and a running `npm run demo`. |
+| `npm run test:e2e` | 8 browser tests. Needs Chrome and a running `npm run demo`. |
 | `npm run typecheck` | TypeScript checks. Run `npm run db:generate` first. |
 | `npm run bench -- <path to k6>` | Load tests with and without the cache. Run `npm run build:server` first. |
 | `npm run db:explain` | Query plans with and without indexes |

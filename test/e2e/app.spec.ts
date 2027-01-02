@@ -118,6 +118,26 @@ test("Scale Lab reacts to its controls without an account", async ({ page }) => 
   await expect(page.getByText(/of the links stop working/)).toBeVisible();
 });
 
+test("the theme follows the device until the person chooses one", async ({ page }) => {
+  const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const light = "rgb(255, 255, 255)";
+  const dark = "rgb(18, 18, 17)";
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/login");
+  expect(await background()).toBe(dark);
+  await page.emulateMedia({ colorScheme: "light" });
+  expect(await background()).toBe(light);
+
+  await page.getByLabel("Theme").selectOption("dark");
+  expect(await background()).toBe(dark);
+  await page.reload();
+  expect(await background()).toBe(dark);
+  await expect(page.getByLabel("Theme")).toHaveValue("dark");
+
+  await page.getByLabel("Theme").selectOption("device");
+  expect(await background()).toBe(light);
+});
+
 for (const width of [390, 1280]) {
   test(`no sideways scrolling at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

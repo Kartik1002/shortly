@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "./auth";
+import { ThemePicker } from "./theme-picker";
 
 export function Nav() {
   const { user, logout } = useAuth();
@@ -24,6 +25,7 @@ export function Nav() {
         {item("/scale-lab", "Scale Lab")}
         {user && <button className="text" onClick={() => void logout()}>Log out</button>}
         {user === null && item("/login", "Log in")}
+        <ThemePicker />
       </nav>
     </header>
   );
